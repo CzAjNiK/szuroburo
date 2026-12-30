@@ -1,0 +1,121 @@
+// Ustawienia, informacje o aplikacji, konto i ekipa. Odpowiedniki: SettingsScreens.kt, AccountScreen.kt i CrewScreen.kt
+import { html, useState, useEffect, useRef, Icon, Btn, IconBtn, Field, Select, Switch, Chip, Progress, Confirm, Dialog, SectionHeader, HubTile, pickFile, shareFile, COLORS } from './ui.js';
+import { settings, toast, changed, sizeLabel, CACHE_LIMITS } from './settings.js';
+import { prefs } from './db.js';
+import { Tracks } from './tracks.js';
+import { TileCache } from './tiles.js';
+import { Backup } from './backup.js';
+import { LEVELS, levelFrom, mthText, parseMth, reminders } from './garage.js';
+import { account, api, configured, SIGNED_OUT } from './community.js';
+import { LevelPicker } from './service.js';
+import { MthSettings } from './mth.js';
+import { MapLayerSwitches, stampText } from './gta.js';
+import { dayText } from './places.js';
+import { isIos, standalone } from './sensors.js';
+import { VERSION } from '../config.js';
+
+export const APP_NAME = 'SzuroBuro Garage&Drive';
+const levelName = id => LEVELS.find(l => l.id === id)?.label;
+export const Section = ({ title, icon, children }) => html`<section class="card"><b class="title row"><${Icon} name=${icon} class="accent"/>${title}</b>${children}</section>`;
+const Row = ({ title, detail, children }) => html`<div class="row"><div class="grow">${title}${detail && html`<small class="muted">${detail}</small>`}</div>${children}</div>`;
+
+// --- skala interfejsu i tekstu w procentach ---
+const ui = prefs('ui_settings'), range = (v, min, max) => Math.max(min, Math.min(max, v)), scaleOf = () => [range(ui.get('interface', 100), 70, 130), range(ui.get('text', 100), 80, 140)];
+export function applyScale() { const [i, t] = scaleOf(), s = document.documentElement.style; s.fontSize = 16 * i / 100 + 'px'; s.setProperty('--text', t / 100); }
+const PRESETS = [['Kompaktowy', 85, 100], ['Standardowy', 100, 100], ['Duży', 115, 110]];
+function ScaleSettings() {
+  const [now, setNow] = useState(scaleOf), [[i, t], set] = useState(now), same = (a, b) => a[0] === b[0] && a[1] === b[1], slider = (label, v, min, max, f) => html`<label class="slider"><span>${label}<b class="accent">${v}%</b></span><input type="range" min=${min} max=${max} step="5" value=${v} onInput=${e => f(+e.target.value)}/></label>`;
+  return html`<div class="chips">${PRESETS.map(([label, a, b]) => html`<${Chip} on=${same([i, t], [a, b])} onClick=${() => set([a, b])}>${label}<//>`)}</div>${slider('Rozmiar interfejsu', i, 70, 130, v => set([v, t]))}${slider('Rozmiar tekstu', t, 80, 140, v => set([i, v]))}
+    ${!same([i, t], now) && html`<b>Podgląd</b><div style=${{ zoom: i / now[0], '--text': t / 100 }}><${HubTile} title="Korba" icon="crank" headline="Za 28.5 mth" detail="co 100.0 mth" color=${COLORS.good}/></div>`}
+    <div class="row two"><${Btn} kind="outline" disabled=${same([i, t], [100, 100])} onClick=${() => set([100, 100])}>Resetuj<//><${Btn} disabled=${same([i, t], now)} onClick=${() => { ui.set({ interface: i, text: t }); applyScale(); setNow([i, t]); }}>Zastosuj<//></div>`;
+}
+function DataSettings({ onRestored }) {
+  const [busy, setBusy] = useState(false), [pending, setPending] = useState(null), [clearing, setClearing] = useState(false), [size, setSize] = useState(null), working = useRef(false);
+  useEffect(() => { let live = true; Tracks.totalSize().then(s => { if (live) setSize(s); }).catch(() => { }); return () => { live = false; }; }, []);
+  const work = async f => { if (working.current) return; working.current = true; setBusy(true); try { await f(); } catch (e) { toast(e.message || 'Operacja się nie udała', true); } finally { working.current = false; setBusy(false); } };
+  const [ready, setReady] = useState(null), name = `SzuroBuro-kopia-${new Date().toISOString().slice(0, 10)}.zip`;
+  return html`<${Section} title="Dane i pamięć" icon="layers"><p class="small muted">Kopia obejmuje motocykle, serwis, notatki, trasy i ustawienia. Nie zawiera danych logowania. Ten sam plik działa w aplikacji na Androida.</p>
+    <div class="row two"><${Btn} disabled=${busy} onClick=${() => work(async () => { const zip = await Backup.write(); if (isIos) setReady(zip); else if (await shareFile(zip, name)) toast('Kopia zapisana'); })}>Zapisz kopię<//><${Btn} kind="outline" disabled=${busy} onClick=${() => pickFile('.zip,application/zip', f => work(async () => setPending(await Backup.prepare(f))))}>Przywróć<//></div>${busy && html`<${Progress}/>`}<hr/>
+    <${Row} title="Pamięć mapy" detail=${sizeLabel(TileCache.size())}><${Btn} kind="text" disabled=${busy} onClick=${() => setClearing(true)}>Wyczyść<//><//>
+    <${Select} label="Limit pamięci mapy" value=${settings.cacheMb} options=${CACHE_LIMITS.map(v => ({ id: v, label: `${v} MB` }))} onChange=${v => { settings.cacheMb = v; TileCache.trim(); }}/><${Row} title="Zapisane trasy" detail=${size == null ? 'Liczę…' : sizeLabel(size)}/><//>
+    ${ready && html`<${Dialog} title="Kopia gotowa" onDismiss=${() => setReady(null)} actions=${html`<${Btn} kind="text" onClick=${() => setReady(null)}>Anuluj<//><${Btn} onClick=${async () => { if (await shareFile(ready, name)) { toast('Kopia zapisana'); setReady(null); } }}>Zapisz lub wyślij<//>`}><p>Plik ma ${sizeLabel(ready.size)}. Wybierz „Zachowaj w Plikach”, aby mieć go w telefonie albo na iCloud.</p><//>`}
+    ${clearing && html`<${Confirm} title="Wyczyścić pamięć mapy?" text="Obejrzane fragmenty map trzeba będzie pobrać ponownie. Trasy i garaż zostają." yes="Wyczyść" onDismiss=${() => setClearing(false)} onConfirm=${() => { setClearing(false); work(async () => { await TileCache.clear(); toast('Pamięć mapy wyczyszczona'); }); }}/>`}
+    ${pending && html`<${Confirm} title="Przywrócić kopię?" yes="Zastąp dane" onDismiss=${() => setPending(null)} onConfirm=${() => { const b = pending; setPending(null); work(async () => { await Backup.restore(b); onRestored(); }); }} text=${html`Kopia z ${pending.created ? stampText(pending.created) : 'bez daty'}: motocykle ${pending.bikes}, serwisy ${pending.services}, notatki ${pending.notes}, trasy ${pending.tracks}.<br/><br/>Zastąpi wszystkie obecne dane, także trasy spoza kopii.`}/>`}`;
+}
+/** Nowa wersja strony pobiera się w tle; wczytuje ją dopiero użytkownik, żeby nie przerwać nagrywania. */
+export async function checkUpdate() { const r = await navigator.serviceWorker?.getRegistration(); if (!r) return null; try { await r.update(); } catch { return null; } return !!(r.installing || r.waiting); }
+export function SettingsScreen({ data, recording, onDriver, onLevel, onAccount, onRestored, onAbout }) {
+  const level = levelFrom(data.level), [driver, setDriver] = useState(data.driver), [limit, setLimit] = useState(mthText(reminders.get('threshold', 3))), [status, setStatus] = useState(''), v = parseMth(limit), ok = v != null && v >= 0 && v <= 100, on = reminders.get('enabled', true);
+  const flag = (key, label, detail, more) => html`<${Switch} label=${label} detail=${detail} on=${settings[key]} onChange=${x => { settings[key] = x; }} ...${more}/>`;
+  return html`<${SectionHeader} title="Ustawienia" subtitle="Zapisują się od razu w tym telefonie"/>
+    <${Section} title="Konto i styl" icon="moto"><${Field} label="Imię lub pseudonim" value=${driver} max=${40} onInput=${t => { setDriver(t); onDriver(t); }}/><${Row} title="Styl jazdy" detail=${levelName(level) || 'Nie wybrano • decyduje o terminach serwisu'}><${Btn} kind="text" onClick=${onLevel}>${level ? 'Zmień' : 'Wybierz'}<//><//>
+      ${configured && html`<${Row} title="Konto ekipy" detail="Logowanie, profil i kod zaproszenia"><${Btn} kind="text" onClick=${onAccount}>Otwórz<//><//>`}<//>
+    <${Section} title="Wygląd" icon="tune"><${ScaleSettings}/><//>
+    <${Section} title="Serwis i przypomnienia" icon="service"><${Switch} label="Przypomnienia serwisowe" detail="Pokazują się na stronie głównej po otwarciu aplikacji, bo na iPhonie strona nie działa w tle" on=${on} onChange=${x => { reminders.set({ enabled: x }); changed(); }}/>
+      <${Field} label="mth alert: próg ostrzegawczy" value=${limit} inputmode="decimal" error=${!ok} hint=${ok ? `„Wkrótce” zaczyna się ${mthText(v)} mth przed terminem` : 'Podaj liczbę od 0 do 100'} onInput=${t => { setLimit(t); const n = parseMth(t); if (n != null && n >= 0 && n <= 100) { reminders.set({ threshold: n }); changed(); } }}/>
+      ${flag('notifySoon', 'Zbliżające się prace', '', { disabled: !on })}${flag('notifyOverdue', 'Prace po terminie', '', { disabled: !on })}<//>
+    <${Section} title="Motogodziny z jazdy" icon="schedule"><${MthSettings}/><//>
+    <${Section} title="Mapa i jazda" icon="route">${flag('miles', 'Mile zamiast kilometrów', 'Prędkość i odległości; zapis tras bez zmian')}${flag('keepScreenOn', 'Nie wygaszaj ekranu na mapie', 'Podczas nagrywania blokada działa zawsze, bo po wygaszeniu iPhone wstrzymuje GPS')}${flag('sound', 'Sygnały dźwiękowe', 'Skręty z trasy, start i meta; iPhone nie pozwala stronom wibrować')}
+      ${flag('nav3d', 'Widok 3D w nawigacji', 'Pochylona mapa z drogą przed motocyklem; wyłącz na wolniejszym telefonie')}${flag('speedZoom', 'Zbliżenie zależne od prędkości', 'Im szybciej jedziesz, tym dalej widać')}<${MapLayerSwitches}/>
+      ${flag('fullHints', 'Wskazówki na pełnym ekranie', 'Zakręty, prędkość i odległość podczas nawigacji; bez tego widać samą mapę')}${flag('sunMode', 'Tryb słoneczny', 'Grubsze linie i czarne panele na ekranie jazdy; jasność ustaw w telefonie')}<//>
+    <${DataSettings} onRestored=${onRestored}/>
+    <${Section} title="Uaktualnienia" icon="download"><${Row} title=${`Wersja ${VERSION}`} detail="Nowa wersja pobiera się sama przy otwarciu z internetem"><${Btn} kind="text" onClick=${onAbout}>Co nowego<//><//>${status && html`<p class="muted">${status}</p>`}
+      <${Btn} kind="outline" class="wide" onClick=${async () => { setStatus('Sprawdzam…'); const found = await checkUpdate(); setStatus(found == null ? 'Nie udało się sprawdzić. Połącz się z internetem.' : found ? recording ? 'Jest nowa wersja. Wczyta się po zakończeniu nagrywania i ponownym otwarciu aplikacji.' : 'Wczytuję nową wersję…' : 'Masz najnowszą wersję.'); }}>Sprawdź uaktualnienia<//><//>`;
+}
+
+const NEWS = ['Wersja na iPhone’a: działa z ekranu początkowego, także bez zasięgu', 'Blokada wygaszania ekranu podczas nagrywania i czarny ekran oszczędzający baterię', 'Kopia zapasowa przenosi garaż i trasy z Androida na iPhone’a i z powrotem',
+  'Planowanie: narysuj palcem odcinek, którym ma biec trasa', 'Trasa: dotknij szlaku na mapie, aby zobaczyć jego nazwę i ruszyć; aplikacja nie podstawia już najbliższej trasy', 'Przejezdne trasy: dorysuj brakujące połączenie, a ekipa potwierdzi, czy da się przejechać', 'GTA MODE: autor miejsca i admin mogą poprawić ślad, także rysując palcem, oraz wyniki prób, czasówek i podjazdów', 'Nawigacja: widok 3D, sama mapa na pełnym ekranie i kierunek na postoju', 'Szlaki ekipy z GTA MODE widoczne także na ekranie „Trasa”', 'Planowanie trasy przez wybrane miejsca, także na przełaj przez pole', 'Warstwy mapy: nazwy miejscowości, główne drogi i legalne drogi gruntowe na zielono', 'Motogodziny liczone z jazdy: jedno pytanie po całej sesji, stan licznika i historia z cofaniem', 'Tory cross/enduro i leśniczówki do 60 km na obu mapach, z kartą i linkiem do strony toru', 'Zdjęcie przy miejscu na mapie ekipy, z aparatu albo galerii', 'Trasy terenowe: drogami polnymi i leśnymi, z dala od zabudowy, także offline', 'Praca bez zasięgu: miejsca, wyniki i oceny wysyłają się same', 'Zaliczanie podjazdów przejazdem i jazda na czas z rankingiem', 'Styl jazdy Amator, Średniozaawansowany lub Pro dopasowuje terminy serwisu'];
+export const AboutScreen = ({ driver, onRequest, onWizard }) => html`<img class="logo1" src="img/logo1.jpg" alt="SzuroBuro Enduro"/><div class="center"><b class="big">${APP_NAME}</b><p class="muted">Garaż, serwis i trasy enduro</p><span class="version">Wersja ${VERSION}</span></div>
+  <${Section} title="Co nowego" icon="download">${NEWS.map(n => html`<p>• ${n}</p>`)}<//>
+  <${Section} title="Masz pomysł?" icon="edit"><p class="muted">Napisz, czego brakuje w garażu albo na trasie.</p><${Btn} class="wide" onClick=${onRequest}>Poproś o nową funkcję<//><//>
+  <${Section} title="Profil" icon="moto"><p>${driver || 'Nieustawiony szofer'}</p><div><${Btn} kind="text" onClick=${onWizard}>Uruchom kreator ponownie<//></div><//>
+  <${Section} title="Źródła i znaki towarowe" icon="info"><p class="small muted">Mapa: © autorzy OpenStreetMap. Zdjęcia satelitarne: Esri World Imagery. Tory: OpenStreetMap. Leśniczówki: Państwowy Rejestr Nazw Geograficznych (GUGiK) i OpenStreetMap. Silnik mapy: MapLibre GL JS (BSD-3). Interfejs: Preact (MIT) i htm (Apache-2.0).</p><p class="small muted">Logo producentów są znakami towarowymi ich właścicieli i służą tylko do oznaczenia marki motocykla. Źródło: Wikimedia Commons; logo TM Racing: TM Racing, CC BY-SA 4.0 (przycięte marginesy).</p><//>
+  <p class="muted">W enduro nie ma błota — jest tylko darmowa przyczepność. A „jeszcze jeden podjazd” przed zmrokiem to przecież plan serwisowy.</p>
+  <${Section} title="Credits" icon="flag"><div class="row"><b class="title accent grow">cznk-dev 2027</b><b class="title accent">${VERSION}</b></div><hr/><p>Dawid Łyżwa za pomysły i "GTA Mode" 😅</p><p>Całej ekipie SzuroBuroEnduro i wszystkim zaangażowanym w projekt dziękuję i liczę na feedback 😅.</p><//>`;
+
+// --- konto ---
+const MODES = { LOGIN: ['Logowanie', 'Zaloguj'], REGISTER: ['Nowe konto', 'Załóż konto'], CONFIRM: ['Potwierdź adres', 'Potwierdź'], FORGOT: ['Reset hasła', 'Wyślij kod'], RESET: ['Reset hasła', 'Ustaw hasło'] }, MIN_PASSWORD = 8;
+export function AccountScreen({ driver, level, onProfile }) {
+  const [session, setSession] = useState(account.stored), [mode, setMode] = useState('LOGIN'), [email, setEmail] = useState(''), [nick, setNick] = useState(driver.slice(0, 30)), [code, setCode] = useState(''), [password, setPassword] = useState(''), [visible, setVisible] = useState(false), [chosen, setChosen] = useState(level ?? 2), [busy, setBusy] = useState(false), [message, setMessage] = useState('');
+  if (session) return html`<${CrewScreen} session=${session} driver=${driver} level=${level} onProfile=${onProfile} onClosed=${reason => { setSession(null); setMessage(reason); }}/>`;
+  const opened = s => { account.open(s); setSession(s); setPassword(''); setCode(''); setMode('LOGIN'); }, go = next => { setMode(next); setMessage(''); setCode(''); setPassword(''); };
+  const mail = email.trim(), coded = mode === 'CONFIRM' || mode === 'RESET', fresh = mode === 'REGISTER' || mode === 'RESET', passwordOk = fresh ? password.length >= MIN_PASSWORD : password.length > 0;
+  const ready = !busy && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(mail) && { LOGIN: passwordOk, REGISTER: passwordOk && nick.trim(), CONFIRM: code.length >= 6, FORGOT: true, RESET: passwordOk && code.length >= 6 }[mode];
+  const actions = {
+    LOGIN: async () => opened(await api.signIn(mail, password)), CONFIRM: async () => opened(await api.confirmSignUp(mail, code)), RESET: async () => opened(await api.confirmPasswordReset(mail, code, password)),
+    REGISTER: async () => { const s = await api.signUp(mail, password, nick.trim(), chosen); onProfile(nick.trim(), chosen); if (s) opened(s); else { setPassword(''); setMode('CONFIRM'); } }, FORGOT: async () => { await api.requestPasswordReset(mail); setMode('RESET'); }
+  };
+  const submit = async () => { if (!ready) return; setBusy(true); setMessage(''); try { await actions[mode](); } catch (e) { setMessage(e.message || 'Nie udało się połączyć'); if (e.code === 'email_not_confirmed') setMode('CONFIRM'); } finally { setBusy(false); } };
+  return html`<${SectionHeader} title=${MODES[mode][0]} subtitle="Garaż i trasy działają też bez konta"/><form class="stackform" onSubmit=${e => { e.preventDefault(); submit(); }}>
+    ${coded ? html`<p class="muted">Wpisz kod wysłany na ${mail}.</p><${Field} label="Kod z e-maila" value=${code} onInput=${t => setCode(t.replace(/\D/g, ''))} inputmode="numeric" autocomplete="one-time-code"/>` : html`<${Field} label="E-mail" type="email" value=${email} onInput=${setEmail} autocomplete="username" autocapitalize="none"/>`}
+    ${mode !== 'CONFIRM' && mode !== 'FORGOT' && html`<div class="row"><${Field} class="grow" label=${mode === 'RESET' ? 'Nowe hasło' : 'Hasło'} type=${visible ? 'text' : 'password'} value=${password} onInput=${setPassword} autocapitalize="none" autocomplete=${fresh ? 'new-password' : 'current-password'} hint=${fresh ? `Co najmniej ${MIN_PASSWORD} znaków` : null}/><${Btn} kind="text" onClick=${() => setVisible(!visible)}>${visible ? 'Ukryj' : 'Pokaż'}<//></div>`}
+    ${mode === 'REGISTER' && html`<${Field} label="Nick widoczny dla ekipy" value=${nick} onInput=${setNick} max=${30}/><b>Styl jazdy</b><${LevelPicker} value=${chosen} onPick=${setChosen}/>`}${message && html`<p class="late">${message}</p>`}<${Btn} type="submit" class="wide" disabled=${!ready}>${busy ? 'Łączę…' : MODES[mode][1]}<//></form>
+    ${mode === 'LOGIN' ? html`<div><${Btn} kind="text" onClick=${() => go('REGISTER')}>Załóż konto<//></div><div><${Btn} kind="text" onClick=${() => go('FORGOT')}>Nie pamiętam hasła<//></div>` : html`<div><${Btn} kind="text" onClick=${() => go('LOGIN')}>Wróć do logowania<//></div>`}`;
+}
+/** Konto zalogowanej osoby i jej ekipa. onClosed dostaje powód wylogowania albo pusty tekst. */
+function CrewScreen({ session, driver, level, onProfile, onClosed }) {
+  const [crew, setCrew] = useState(null), [loaded, setLoaded] = useState(false), [busy, setBusy] = useState(false), [message, setMessage] = useState(''), [invite, setInvite] = useState(null), [question, setQuestion] = useState(null), [removing, setRemoving] = useState(null), [code, setCode] = useState(''), [name, setName] = useState(''), [founding, setFounding] = useState(false), working = useRef(false);
+  const guarded = async f => { if (working.current) return; working.current = true; setBusy(true); setMessage(''); try { await f(); } catch (e) { if (e.code === SIGNED_OUT) onClosed(e.message); else setMessage(e.message || 'Nie udało się połączyć'); } finally { working.current = false; setBusy(false); } };
+  const run = (action, done) => guarded(async () => { await account.with(action); setCrew(await account.with(api.crew)); setLoaded(true); done?.(); });
+  /** Profil w telefonie jest ważniejszy; serwer uzupełnia tylko to, czego na nowym telefonie brakuje. */
+  const load = () => run(async s => { const remote = await api.profile(s), nick = driver.trim().slice(0, 30) || remote?.nick || 'Rider', lv = level ?? remote?.level ?? 2; if (remote && (remote.nick !== nick || remote.level !== lv)) await api.updateProfile(s, { nick, level: lv }); if (!driver.trim() || !level) onProfile(nick, levelFrom(lv) ?? 2); });
+  useEffect(() => { load(); }, [session.userId]);
+  const close = action => guarded(async () => { if (action) await account.with(action); else try { await api.signOut(account.stored()); } catch { } await account.close(); onClosed(''); });
+  const admin = crew?.members.some(m => m.userId === session.userId && m.admin), alone = crew?.members.length === 1, pretty = invite?.code.match(/.{1,4}/g).join('-'), ask = () => setQuestion(null);
+  const send = async () => { const text = `Dołącz do ekipy ${crew.name} w ${APP_NAME}. Kod: ${pretty}`; try { if (navigator.share) await navigator.share({ text }); else { await navigator.clipboard.writeText(text); toast('Skopiowano zaproszenie'); } } catch { } };
+  return html`<${SectionHeader} title="Konto" subtitle=${session.email}/>${busy && html`<${Progress}/>`}${message && html`<${Section} title="Nie udało się" icon="info"><p class="late">${message}</p><div><${Btn} kind="outline" disabled=${busy} onClick=${load}>Spróbuj ponownie<//></div><//>`}
+    ${loaded && !crew && html`<${Section} title="Dołącz do ekipy" icon="moto">${!founding ? html`<p class="muted">Wpisz kod od admina ekipy.</p><${Field} label="Kod zaproszenia" value=${code} onInput=${t => setCode(t.toUpperCase().slice(0, 12))} autocapitalize="characters" autocorrect="off" spellcheck=${false}/><${Btn} class="wide" disabled=${busy || code.replace(/[^\p{L}\d]/gu, '').length !== 8} onClick=${() => run(s => api.joinCrew(s, code), () => setCode(''))}>Dołącz<//><div><${Btn} kind="text" onClick=${() => setFounding(true)}>Zakładam nową ekipę<//></div>`
+      : html`<${Field} label="Nazwa ekipy" value=${name} onInput=${setName} max=${40}/><${Btn} class="wide" disabled=${busy || !name.trim()} onClick=${() => run(s => api.createCrew(s, name.trim()), () => setFounding(false))}>Załóż ekipę<//><div><${Btn} kind="text" onClick=${() => setFounding(false)}>Mam kod zaproszenia<//></div>`}<//>`}
+    ${crew && html`<${Section} title=${crew.name} icon="moto"><p class="muted">Osoby w ekipie: ${crew.members.length}</p>${crew.members.map(m => html`<${Row} key=${m.userId} title=${m.nick + (m.userId === session.userId ? ' (Ty)' : '')} detail=${[levelName(m.level), m.admin && 'admin'].filter(Boolean).join(' • ')}>${admin && m.userId !== session.userId && html`<${IconBtn} icon="delete" color=${COLORS.late} label=${`Usuń z ekipy: ${m.nick}`} onClick=${() => setRemoving(m)}/>`}<//>`)}<//>
+      ${admin && html`<${Section} title="Zaproszenia" icon="add">${!invite ? html`<p class="muted">Kod działa 14 dni i pozwala dołączyć 20 osobom.</p>` : html`<b class="invite accent">${pretty}</b><p class="small muted">Ważny do ${dayText(invite.expiresAt)}. Zapisz go lub wyślij teraz, później nie da się go podejrzeć.</p><${Btn} class="wide" onClick=${send}>Wyślij kod<//>`}<${Btn} kind="outline" class="wide" disabled=${busy} onClick=${() => run(async s => setInvite(await api.createInvite(s, crew.id)))}>Nowy kod<//><div><${Btn} kind="text" disabled=${busy} onClick=${() => setQuestion('revoke')}>Unieważnij wszystkie kody<//></div><//>`}`}
+    <${Btn} kind="outline" class="wide" disabled=${busy} onClick=${() => close(null)}>Wyloguj<//>${crew && html`<div><${Btn} kind="text" danger disabled=${busy} onClick=${() => setQuestion('leave')}>Opuść ekipę<//></div>`}<div><${Btn} kind="text" danger disabled=${busy} onClick=${() => setQuestion('delete')}>Usuń konto<//></div>
+    ${removing && html`<${Confirm} title=${`Usunąć ${removing.nick} z ekipy?`} text="Ta osoba straci dostęp do miejscówek i rankingów. Dotychczasowe kody zaproszeń przestaną działać." onDismiss=${() => setRemoving(null)} onConfirm=${() => { const m = removing; setRemoving(null); setInvite(null); run(s => api.removeMember(s, crew.id, m.userId)); }}/>`}
+    ${question === 'leave' && html`<${Confirm} title="Opuścić ekipę?" yes="Opuść" text=${alone ? 'Jesteś ostatnią osobą. Ekipa zostanie usunięta razem z miejscówkami i rankingami.' : 'Stracisz dostęp do miejscówek i rankingów. Powrót wymaga nowego kodu.'} onDismiss=${ask} onConfirm=${() => { ask(); setInvite(null); run(s => api.leaveCrew(s, crew.id)); }}/>`}
+    ${question === 'delete' && html`<${Confirm} title="Usunąć konto?" yes="Usuń konto" text=${`Konto, zaliczenia, czasy i oceny znikną z serwera na stałe.${alone ? ' Zniknie też cała ekipa, bo nie ma w niej nikogo innego.' : ''} Garaż i trasy w telefonie zostają.`} onDismiss=${ask} onConfirm=${() => { ask(); close(api.deleteAccount); }}/>`}
+    ${question === 'revoke' && html`<${Confirm} title="Unieważnić kody?" yes="Unieważnij" text="Nikt nie dołączy już dotychczasowymi kodami. Członkowie ekipy zostają." onDismiss=${ask} onConfirm=${() => { ask(); setInvite(null); run(s => api.revokeInvites(s, crew.id)); }}/>`}`;
+}
+/** Strona otwarta w Safari traci dane po 7 dniach bez wizyty, dlatego podpowiada instalację. */
+export function InstallHint() {
+  const seen = prefs('web'), [open, setOpen] = useState(isIos && !standalone() && !seen.get('installHint')); if (!open) return null;
+  return html`<div class="card selected"><b class="title">Zainstaluj na iPhonie</b><p class="muted">W Safari dotknij „Udostępnij”, a potem „Do ekranu początkowego”. Bez tego iOS może usunąć garaż i trasy po 7 dniach bez otwierania strony.</p><div class="row end"><${Btn} kind="text" onClick=${() => { seen.set({ installHint: true }); setOpen(false); }}>Rozumiem<//></div></div>`;
+}

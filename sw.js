@@ -1,0 +1,24 @@
+// Praca bez zasięgu: cała aplikacja leży w pamięci telefonu. Mapy i dane ekipy zapisuje sama aplikacja (IndexedDB).
+// Po każdej zmianie plików podnieś VERSION, inaczej telefony zostaną przy starej wersji.
+const VERSION = 1, CACHE = `szuroburo-${VERSION}`;
+const js = 'app backup bikes community crew db garage geo gta icons map mth places ride route router screens sensors service settings spots tiles trace tracks ui worker';
+const logos = 'beta fantic gasgas honda husqvarna kawasaki ktm rieju sherco suzuki tmracing yamaha';
+const FILES = ['./', 'style.css', 'config.js', 'manifest.webmanifest', 'vendor/preact.js', 'vendor/maplibre-gl.js', 'vendor/maplibre-gl.css', ...js.split(' ').map(n => `js/${n}.js`),
+  ...'bg.jpg iconorlogo.jpg logo1.jpg awake.mp4 icon-180.png icon-192.png icon-512.png'.split(' ').map(n => `img/${n}`), ...logos.split(' ').map(n => `img/logo_${n}.webp`)];
+
+// Nowa wersja czeka, aż stara zostanie zamknięta, więc nic nie zmieni się w trakcie nagrywania.
+self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' }))))));
+self.addEventListener('activate', e => e.waitUntil(caches.keys().then(names => Promise.all(names.filter(n => n.startsWith('szuroburo-') && n !== CACHE).map(n => caches.delete(n)))).then(() => self.clients.claim())));
+
+/** Safari odtwarza film tylko z odpowiedzi na żądanie fragmentu pliku. */
+async function part(response, range) {
+  const data = await response.arrayBuffer(), m = /bytes=(\d+)-(\d*)/.exec(range), from = +m[1], to = m[2] ? Math.min(+m[2], data.byteLength - 1) : data.byteLength - 1;
+  return new Response(data.slice(from, to + 1), { status: 206, headers: { 'Content-Type': response.headers.get('Content-Type') || 'video/mp4', 'Content-Range': `bytes ${from}-${to}/${data.byteLength}`, 'Content-Length': String(to - from + 1), 'Accept-Ranges': 'bytes' } });
+}
+self.addEventListener('fetch', e => {
+  const { request } = e, url = new URL(request.url); if (request.method !== 'GET' || url.origin !== location.origin) return;
+  e.respondWith((async () => {
+    const cache = await caches.open(CACHE), found = await cache.match(request.mode === 'navigate' ? './' : request, { ignoreSearch: true }), range = request.headers.get('range');
+    return !found ? fetch(request) : range && /bytes=\d/.test(range) ? part(found, range) : found;
+  })());
+});

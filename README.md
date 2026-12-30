@@ -1,0 +1,42 @@
+# SzuroBuro Garage&Drive na iPhone'a
+
+Aplikacja webowa (PWA) przeniesiona z wersji na Androida 2.2.5B. Nie wymaga kompilacji ani Node.js: katalog `web/` to gotowa strona.
+
+## Uruchomienie na komputerze
+
+W katalogu projektu: `py -m http.server 8000 -d web`, potem otwórz http://localhost:8000.
+Na telefonie ten adres nie wystarczy, bo iOS udostępnia GPS i blokadę wygaszania tylko stronom z HTTPS.
+
+## Umieszczenie w internecie
+
+Wystarczy dowolny hosting plików statycznych z HTTPS. Wgraj całą zawartość `web/`. Strona działa też w podkatalogu.
+Po każdej zmianie podnieś `VERSION` w `sw.js`, inaczej telefony zostaną przy starej wersji.
+
+`config.js` zawiera tylko publiczny klucz Supabase. Nigdy nie wpisuj tam klucza `service_role`.
+Adres e-mail do zgłaszania pomysłów (`js/app.js`, funkcja `FeatureRequest`) będzie widoczny dla każdego, kto otworzy stronę.
+
+## Instalacja na iPhonie
+
+1. Otwórz adres w Safari.
+2. „Udostępnij” → „Do ekranu początkowego”.
+3. Uruchamiaj aplikację z ikony i zezwól na lokalizację.
+
+Bez instalacji iOS może usunąć dane strony po 7 dniach bez wizyty. Aplikacja z ikony ma osobne dane niż karta w Safari.
+Garaż i trasy z Androida przeniesiesz kopią: Ustawienia → Dane i pamięć → Zapisz kopię, a na iPhonie Przywróć.
+
+## Czego iOS nie pozwala zrobić tak jak na Androidzie
+
+- Nagrywanie działa tylko przy włączonym ekranie i otwartej aplikacji. Ekran nie gaśnie sam, ale po naciśnięciu przycisku blokady, przejściu do innej aplikacji albo w czasie rozmowy powstanie przerwa w śladzie. Po powrocie nagranie trwa dalej.
+- Blokada wygaszania wymaga iOS 16.4, a w aplikacji z ikony 18.4. Na starszych ekran podtrzymuje niewidoczny film. Tryb niskiego zużycia energii może ją wyłączyć.
+- Zamiast okienka nad innymi aplikacjami jest przycisk „Przyciemnij ekran”: czarny ekran z czasem i dystansem.
+- Zamiast wibracji są dźwięki.
+- Przypomnienia serwisowe pojawiają się po otwarciu aplikacji, nie jako powiadomienia w tle.
+- Zmiany dla ekipy zrobione bez zasięgu wysyłają się przy otwartej aplikacji.
+- Aplikacja nie zmieni jasności ekranu; tryb słoneczny pogrubia linie i zaciemnia panele.
+
+## Pliki
+
+- `js/app.js` start, menu i strona główna; `js/ride.js` GPS, nagrywanie i nawigacja; `js/sensors.js` blokada ekranu, kompas i drgania.
+- `js/worker.js` i `js/router.js` planer dróg terenowych; `js/crew.js` i `js/community.js` ekipa i serwer.
+- `js/garage.js` motocykle, interwały i motogodziny; `js/backup.js` kopia zgodna z Androidem.
+- `vendor/` MapLibre GL JS 4.7.1 (BSD-3) oraz Preact (MIT) z htm (Apache-2.0).

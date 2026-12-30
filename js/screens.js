@@ -114,6 +114,21 @@ function CrewScreen({ session, driver, level, onProfile, onClosed }) {
     ${question === 'delete' && html`<${Confirm} title="Usunąć konto?" yes="Usuń konto" text=${`Konto, zaliczenia, czasy i oceny znikną z serwera na stałe.${alone ? ' Zniknie też cała ekipa, bo nie ma w niej nikogo innego.' : ''} Garaż i trasy w telefonie zostają.`} onDismiss=${ask} onConfirm=${() => { ask(); close(api.deleteAccount); }}/>`}
     ${question === 'revoke' && html`<${Confirm} title="Unieważnić kody?" yes="Unieważnij" text="Nikt nie dołączy już dotychczasowymi kodami. Członkowie ekipy zostają." onDismiss=${ask} onConfirm=${() => { ask(); setInvite(null); run(s => api.revokeInvites(s, crew.id)); }}/>`}`;
 }
+const Glyph = ({ children }) => html`<svg class="glyph" viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${children}</svg>`;
+const SHARE = html`<${Glyph}><path d="M8 9H6v12h12V9h-2M12 15V3M8.5 6.5 12 3l3.5 3.5"/><//>`, PLUS = html`<${Glyph}><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M12 8.5v7M8.5 12h7"/><//>`;
+/** Messenger, Instagram i podobne otwierają linki u siebie, a tam nie ma dodawania do ekranu początkowego. */
+const insideApp = /FBAN|FBAV|FB_IAB|Instagram|Messenger|Snapchat|TikTok|musical_ly|WhatsApp|GSA\//i.test(navigator.userAgent) || isIos && !/Safari\//.test(navigator.userAgent);
+const choice = prefs('web');
+/** Aplikacja z ikony ma osobne dane niż Safari, więc instalacja musi być przed kreatorem. */
+export const needsInstall = onboarded => isIos && !standalone() && !onboarded && !choice.get('stay');
+export function Welcome({ onStay }) {
+  const link = location.origin + location.pathname, step = (n, art, title, detail) => html`<li class="card row"><b class="stepno">${n}</b><div class="grow"><b class="title">${title}</b><small class="muted">${detail}</small></div>${art}</li>`;
+  return html`<div class="page wizard"><img class="wizardlogo" src="img/icon-192.png" alt="Logo SzuroBuro"/><h1 class="accent center">${APP_NAME}</h1><p class="muted center">Garaż, serwis i trasy enduro na iPhonie</p>
+    ${insideApp ? html`<div class="card selected"><b class="title">Najpierw otwórz w Safari</b><p class="muted">Ten link otworzył się wewnątrz innej aplikacji, a z niej nie da się zainstalować SzuroBuro. Skopiuj adres i wklej go w Safari.</p><${Btn} class="wide" onClick=${() => navigator.clipboard.writeText(link).then(() => toast('Skopiowano adres'), () => toast(link, true))}>Kopiuj adres<//></div>` : html`<b class="big">Zainstaluj w trzech krokach</b>`}
+    <ol class="steps">${step(1, SHARE, 'Dotknij „Udostępnij”', 'Kwadrat ze strzałką w górę. Jeśli go nie widać, dotknij najpierw ••• przy pasku adresu.')}${step(2, PLUS, 'Wybierz „Do ekranu początkowego”', 'Przewiń listę w dół, a potem dotknij „Dodaj”. „Otwórz jako aplikację” zostaw włączone.')}${step(3, html`<img class="stepicon" src="img/icon-180.png" alt=""/>`, 'Otwórz SzuroBuro z ikony', 'Tam ustawisz swój motocykl. Możesz potem zamknąć tę kartę.')}</ol>
+    <p class="small muted">Aplikacja z ikony ma osobne dane, działa bez zasięgu i nie gasi ekranu podczas nagrywania trasy. Potrzebny jest iOS 16.4 lub nowszy.</p>
+    <div class="center"><${Btn} kind="text" onClick=${() => { choice.set({ stay: true }); onStay(); }}>Zostaję w przeglądarce<//></div></div>`;
+}
 /** Strona otwarta w Safari traci dane po 7 dniach bez wizyty, dlatego podpowiada instalację. */
 export function InstallHint() {
   const seen = prefs('web'), [open, setOpen] = useState(isIos && !standalone() && !seen.get('installHint')); if (!open) return null;

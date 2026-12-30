@@ -12,7 +12,7 @@ import { GtaScreen, routeLabel } from './gta.js';
 import { ServicePlanScreen, ServiceHistory, ServiceDetail, ServiceEditor, ServiceHint, LevelDialog, NotesScreen, notesCount, dueLabel, stateColor } from './service.js';
 import { SessionCard, MthSheet } from './mth.js';
 import { BikeHero, BikeEditor, Medallion, Onboarding } from './bikes.js';
-import { SettingsScreen, AboutScreen, AccountScreen, InstallHint, applyScale, APP_NAME } from './screens.js';
+import { SettingsScreen, AboutScreen, AccountScreen, InstallHint, Welcome, needsInstall, applyScale, APP_NAME } from './screens.js';
 
 const HOME = 'Moje MOTO', PLAN = 'Najbliższy serwis', HISTORY = 'Historia serwisów', RIDE = 'Rejestruj trasę', GTA = 'GTA MODE', NOTES = 'Notatki', MANUAL = 'Wyszukaj service-manual', ACCOUNT = 'Konto ekipy', SETTINGS = 'Ustawienia', ABOUT = 'O aplikacji';
 const MENU = [[HOME, 'moto'], [PLAN, 'schedule'], [HISTORY, 'history'], [RIDE, 'route'], [GTA, 'climb'], [NOTES, 'notes'], [MANUAL, 'search'], [ACCOUNT, 'person'], [SETTINGS, 'tune'], [ABOUT, 'info']];
@@ -62,7 +62,7 @@ function Home({ data, bike, plan, finished, go, onService, onMth, onEdit, onAdd,
 
 function App() {
   useApp(); const { data } = garage, bike = activeBike(data), level = levelFrom(data.level), accent = useMemo(() => brandAccent(bike.brand), [bike.brand]);
-  const [page, setPage] = useState(ride.recordingId ? RIDE : HOME), [highlight, setHighlight] = useState(null), [menu, setMenu] = useState(false), [wizard, setWizard] = useState(!data.onboarded), [draft, setDraft] = useState(null), [open, setOpen] = useState(null), [selected, setSelected] = useState(null), [editor, setEditor] = useState(null), [editing, setEditing] = useState(null), [removingBike, setRemovingBike] = useState(null), [removingEntry, setRemovingEntry] = useState(null), [now, setNow] = useState(Date.now()), scroll = useRef(null);
+  const [page, setPage] = useState(ride.recordingId ? RIDE : HOME), [highlight, setHighlight] = useState(null), [menu, setMenu] = useState(false), [wizard, setWizard] = useState(!data.onboarded), [welcome, setWelcome] = useState(() => needsInstall(data.onboarded)), [draft, setDraft] = useState(null), [open, setOpen] = useState(null), [selected, setSelected] = useState(null), [editor, setEditor] = useState(null), [editing, setEditing] = useState(null), [removingBike, setRemovingBike] = useState(null), [removingEntry, setRemovingEntry] = useState(null), [now, setNow] = useState(Date.now()), scroll = useRef(null);
   const plan = useMemo(() => planOf(bike), [bike, data.services, data.level, threshold(), Math.floor(now / 3600000)]), go = (p, mark = null) => { setPage(p); setHighlight(mark); setMenu(false); }, close = () => setOpen(null), riding = page === RIDE || page === GTA;
   useEffect(() => { const s = document.documentElement.style; for (const [k, v] of [['--accent', accent.primary], ['--accent2', accent.secondary], ['--container', accent.container], ['--onaccent', accent.onPrimary]]) s.setProperty(k, v); }, [accent]);
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 60000), f = () => { if (!document.hidden) { setNow(Date.now()); remind(); } }; document.addEventListener('visibilitychange', f); return () => { clearInterval(t); document.removeEventListener('visibilitychange', f); }; }, []);
@@ -72,6 +72,7 @@ function App() {
   const finished = settings.mthMode === OFF ? [] : data.bikes.map(b => [b, finishedRides(data, b.id, now, settings.mthGap * 3600000, !!ride.recordingId)]).filter(([, r]) => ridesMth(r, settings.mthCorrection) > 0);
   useEffect(() => { if (settings.mthMode === AUTO) for (const [b, rides] of finished) { const add = ridesMth(rides, settings.mthCorrection); update(addMth(garage.data, b.id, add, 'SESSION', rides)); toast(`${b.name}: doliczono ${hours(add)} mth`, true); } });
   const saveBike = f => update({ ...garage.data, bikes: garage.data.bikes.map(b => b.id === bike.id ? f(b) : b) }), item = plan.find(i => i.task.category === selected);
+  if (welcome) return html`<div class="backdrop"/><main class="scroll"><${Welcome} onStay=${() => setWelcome(false)}/></main><${Toasts}/>`;
   if (wizard) return html`<div class="backdrop"/><main class="scroll"><${Onboarding} data=${data} id=${data.onboarded ? nextBikeId(data) : data.activeId} base=${newBike(0)} onSkip=${() => { update({ ...data, onboarded: true }); setWizard(false); }} onSave=${d => { update(d); setWizard(false); go(HOME); }}/></main><${Toasts}/>`;
   const bar = !riding || !ride.fullscreen && (page !== RIDE || !ride.guided);
   return html`<div class="backdrop"/>${!riding && html`<header class="topbar"><b>${bike.brand} ${bike.name}</b><${IconBtn} icon="info" label="O aplikacji" onClick=${() => go(ABOUT)}/></header>`}

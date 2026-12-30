@@ -21,6 +21,8 @@ Adres e-mail do zgłaszania pomysłów (`js/app.js`, funkcja `FeatureRequest`) b
 2. „Udostępnij” → „Do ekranu początkowego”.
 3. Uruchamiaj aplikację z ikony i zezwól na lokalizację.
 
+Znajomym wystarczy wysłać adres strony: w Safari zobaczą ekran powitalny z tą instrukcją, a kreator dopiero po otwarciu z ikony.
+
 Bez instalacji iOS może usunąć dane strony po 7 dniach bez wizyty. Aplikacja z ikony ma osobne dane niż karta w Safari.
 Garaż i trasy z Androida przeniesiesz kopią: Ustawienia → Dane i pamięć → Zapisz kopię, a na iPhonie Przywróć.
 

@@ -85,6 +85,7 @@ export function SettingsScreen({ data, recording, onDriver, onLevel, onAccount, 
 
 /** [wersja, ...zmiany] od najnowszej; nowe dopisuj na początku, a wydanych nie zmieniaj, bo okno po aktualizacji pokazuje wpisy nad ostatnio widzianym. */
 const OLDER = 'Wcześniejsze wersje', NEWS = [
+  ['2.7', 'Strona otwarta na Androidzie daje osobom z ekipy link do pobrania aplikacji APK'],
   ['2.6', 'Kto jest online: kółka z avatarami i zieloną kropką na dole mapy. Dotknij osoby, aby zobaczyć, jak daleko jest i czy jeździ w okolicy', 'W „Konto ekipy” przy osobach widać, kto jest online, kto właśnie jeździ i jak daleko od Ciebie'],
   ['2.5', 'Pozycja dla ekipy włącza się sama po wejściu w GTA MODE, na 3 godziny. Najpierw zobaczysz ostrzeżenie i możesz odmówić, a później wyłączysz to pod ikoną osoby na mapie'],
   ['2.4', 'Przycisk legendy na ekranie „Trasa”: także w nawigacji i podczas nagrywania włączysz lub ukryjesz tory, leśniczówki, górki i warstwy mapy', 'Okno „Co nowego” dzieli zmiany na wersje i pokazuje także te, które Cię ominęły'],
@@ -102,7 +103,8 @@ const OLDER = 'Wcześniejsze wersje', NEWS = [
   ['1.2', 'Szacowana sieć przejezdna na mapie: ścieżki, brakujące połączenia i drogi leśne (te bez prawa wjazdu, na pomarańczowo)', 'Rysowanie trasy bez celu i w trakcie nawigacji; kreska przykleja się do zielonych dróg', 'Planer łączy drogi, które na mapie się nie stykają, omija urwane odcinki i liczy trasy do 35 km', 'Twoje nagrane przejazdy są dla planera drogami przejezdnymi (Warstwy mapy → Moje przejazdy)', 'Droga i czas do celu zawsze na ekranie, także na pełnym', 'Obracanie mapy dwoma palcami i kompas: północ albo kierunek jazdy u góry'],
   [OLDER, 'Wskazówki iOS w menu: co działa inaczej niż na Androidzie', 'Wersja Web iOS na iPhone’a: działa z ekranu początkowego, także bez zasięgu', 'Blokada wygaszania ekranu podczas nagrywania i czarny ekran oszczędzający baterię', 'Kopia zapasowa przenosi garaż i trasy z Androida na iPhone’a i z powrotem', 'Planowanie: narysuj palcem odcinek, którym ma biec trasa', 'Trasa: dotknij szlaku na mapie, aby zobaczyć jego nazwę i ruszyć; aplikacja nie podstawia już najbliższej trasy', 'Przejezdne trasy: dorysuj brakujące połączenie, a ekipa potwierdzi, czy da się przejechać', 'GTA MODE: autor miejsca i admin mogą poprawić ślad, także rysując palcem, oraz wyniki prób, czasówek i podjazdów', 'Nawigacja: widok 3D, sama mapa na pełnym ekranie i kierunek na postoju', 'Szlaki ekipy z GTA MODE widoczne także na ekranie „Trasa”', 'Planowanie trasy przez wybrane miejsca, także na przełaj przez pole', 'Warstwy mapy: nazwy miejscowości, główne drogi i legalne drogi gruntowe na zielono', 'Motogodziny liczone z jazdy: jedno pytanie po całej sesji, stan licznika i historia z cofaniem', 'Tory cross/enduro i leśniczówki do 60 km na obu mapach, z kartą i linkiem do strony toru', 'Zdjęcie przy miejscu na mapie ekipy, z aparatu albo galerii', 'Trasy terenowe: drogami polnymi i leśnymi, z dala od zabudowy, także offline', 'Praca bez zasięgu: miejsca, wyniki i oceny wysyłają się same', 'Zaliczanie podjazdów przejazdem i jazda na czas z rankingiem', 'Styl jazdy Amator, Średniozaawansowany lub Pro dopasowuje terminy serwisu']];
 const newsList = all => all.map(([version, ...items]) => html`<b class="accent">${version === OLDER ? OLDER : `Wersja ${version}`}</b>${items.map(n => html`<p>• ${n}</p>`)}`);
-export const AboutScreen = ({ driver, onRequest, onWizard }) => html`<img class="logo1" src="img/logo1.jpg" alt="SzuroBuro Enduro"/><div class="center"><b class="big">${APP_NAME}</b><p class="muted">Garaż, serwis i trasy enduro • wersja Web iOS na iPhone’a</p><span class="version">Wersja ${VERSION}</span></div>
+export const AboutScreen = ({ driver, level, onProfile, onRequest, onWizard }) => html`<img class="logo1" src="img/logo1.jpg" alt="SzuroBuro Enduro"/><div class="center"><b class="big">${APP_NAME}</b><p class="muted">Garaż, serwis i trasy enduro • wersja Web iOS na iPhone’a</p><span class="version">Wersja ${VERSION}</span></div>
+  ${isAndroid && configured && html`<${Section} title="Aplikacja na Androida" icon="download"><p class="muted">Nagrywa trasę także przy zgaszonym ekranie, wibruje i przypomina o serwisie w tle.</p><${ApkDownload} driver=${driver} level=${level} onProfile=${onProfile}/><//>`}
   <${Section} title="Co nowego" icon="download">${newsList(NEWS)}<//>
   <${Section} title="Masz pomysł?" icon="edit"><p class="muted">Napisz, czego brakuje w garażu albo na trasie.</p><${Btn} class="wide" onClick=${onRequest}>Poproś o nową funkcję<//><//>
   <${Section} title="Profil" icon="moto"><p>${driver || 'Nieustawiony szofer'}</p><div><${Btn} kind="text" onClick=${onWizard}>Uruchom kreator ponownie<//></div><//>
@@ -112,10 +114,11 @@ export const AboutScreen = ({ driver, onRequest, onWizard }) => html`<img class=
 
 // --- konto ---
 const MODES = { LOGIN: ['Logowanie', 'Zaloguj'], REGISTER: ['Nowe konto', 'Załóż konto'], CONFIRM: ['Potwierdź adres', 'Potwierdź'], FORGOT: ['Reset hasła', 'Wyślij kod'], RESET: ['Reset hasła', 'Ustaw hasło'] }, MIN_PASSWORD = 8;
-export function AccountScreen({ driver, level, onProfile }) {
+/** Z onSession sam formularz logowania: po zalogowaniu wywołuje je zamiast pokazać ekipę. */
+export function AccountScreen({ driver, level, onProfile, onSession }) {
   const [session, setSession] = useState(account.stored), [mode, setMode] = useState('LOGIN'), [email, setEmail] = useState(''), [nick, setNick] = useState(driver.slice(0, 30)), [code, setCode] = useState(''), [password, setPassword] = useState(''), [visible, setVisible] = useState(false), [chosen, setChosen] = useState(level ?? 2), [busy, setBusy] = useState(false), [message, setMessage] = useState('');
   if (session) return html`<${CrewScreen} session=${session} driver=${driver} level=${level} onProfile=${onProfile} onClosed=${reason => { setSession(null); setMessage(reason); }}/>`;
-  const opened = s => { account.open(s); setSession(s); setPassword(''); setCode(''); setMode('LOGIN'); }, go = next => { setMode(next); setMessage(''); setCode(''); setPassword(''); };
+  const opened = s => { account.open(s); if (onSession) return onSession(); setSession(s); setPassword(''); setCode(''); setMode('LOGIN'); }, go = next => { setMode(next); setMessage(''); setCode(''); setPassword(''); };
   const mail = email.trim(), coded = mode === 'CONFIRM' || mode === 'RESET', fresh = mode === 'REGISTER' || mode === 'RESET', passwordOk = fresh ? password.length >= MIN_PASSWORD : password.length > 0;
   const ready = !busy && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(mail) && { LOGIN: passwordOk, REGISTER: passwordOk && nick.trim(), CONFIRM: code.length >= 6, FORGOT: true, RESET: passwordOk && code.length >= 6 }[mode];
   const actions = {
@@ -209,10 +212,31 @@ export function IosTipsHint({ onOpen }) {
   const close = () => { choice.set({ iosTips: true }); setOpen(false); };
   return html`<div class="card selected"><b class="title">Zanim ruszysz z iPhone’em</b><p class="muted">Trasa nagrywa się tylko przy włączonym ekranie i otwartej aplikacji. Nie blokuj telefonu, użyj „Przyciemnij ekran”.</p><div class="row end"><${Btn} kind="text" onClick=${close}>Rozumiem<//><${Btn} kind="tonal" onClick=${() => { close(); onOpen(); }}>Wszystkie wskazówki<//></div></div>`;
 }
+/** Pobranie aplikacji na Androida prosto z serwera ekipy; link powstaje po dotknięciu przycisku i działa 2 minuty. */
+function ApkDownload({ driver, level, onProfile }) {
+  const [signing, setSigning] = useState(false), [joining, setJoining] = useState(false), [code, setCode] = useState(''), [busy, setBusy] = useState(false), [message, setMessage] = useState(''), [got, setGot] = useState('');
+  const download = async before => {
+    setSigning(false); if (!account.stored()) return setSigning(true);
+    setBusy(true); setMessage(''); setGot('');
+    try {
+      if (before) { await account.with(before); setJoining(false); }
+      const r = await account.with(api.latestRelease);
+      if (r) { const url = await account.with(s => api.releaseUrl(s, r)); setGot(r.version_name); location.assign(url); }
+      else if (await account.with(api.crew)) setMessage('Admin ekipy nie wydał jeszcze żadnej wersji. Poproś go o plik APK.');
+      else setJoining(true);
+    } catch (e) { if (e.code === SIGNED_OUT) setSigning(true); setMessage(e.message || 'Nie udało się pobrać. Spróbuj ponownie.'); } finally { setBusy(false); }
+  };
+  return html`${insideApp && html`<p class="soon">Ta strona otworzyła się wewnątrz innej aplikacji, która może nie pobrać pliku. Otwórz ją w Chrome.</p>`}
+    ${signing ? html`<p>Plik dostaje tylko ekipa, więc najpierw zaloguj się albo załóż konto.</p><${AccountScreen} driver=${driver} level=${level} onProfile=${onProfile} onSession=${() => download()}/>`
+      : joining ? html`<p>Wpisz kod od admina ekipy, a pobieranie ruszy od razu.</p><${Field} label="Kod zaproszenia" value=${code} onInput=${t => setCode(t.toUpperCase().slice(0, 12))} autocapitalize="characters" autocorrect="off" spellcheck=${false}/><${Btn} class="wide" disabled=${busy || code.replace(/[^\p{L}\d]/gu, '').length !== 8} onClick=${() => download(s => api.joinCrew(s, code))}>Dołącz i pobierz<//>`
+        : html`<${Btn} class="wide" icon="download" disabled=${busy} onClick=${() => download()}>${busy ? 'Przygotowuję link…' : got ? 'Pobierz jeszcze raz' : 'Pobierz aplikację'}<//>`}
+    ${message && html`<p class="late">${message}</p>`}${got && html`<p>Pobieram wersję ${got}. Otwórz plik z powiadomienia i zezwól przeglądarce na instalowanie aplikacji. Kolejne wersje aplikacja pobierze już sama.</p>`}
+    <p class="small muted">Link jest tylko dla Ciebie i działa 2 minuty, więc nie przesyłaj go dalej.</p>`;
+}
 /** Android ma pełną aplikację, a ta wersja powstała dla iOS. Wybór zostaje zapamiętany. */
 export const needsAndroidInfo = () => isAndroid && !choice.get('androidStay');
-export const AndroidInfo = ({ onStay }) => html`<div class="page wizard"><img class="wizardlogo" src="img/icon-192.png" alt="Logo SzuroBuro"/><h1 class="accent center">${APP_NAME}</h1><p class="muted center">To jest wersja Web iOS, przeznaczona dla iPhone’a</p>
-    <div class="card selected"><b class="title">Na Androida jest natywna aplikacja APK</b><p>Zainstaluj ją zamiast tej strony. Nagrywa trasę także przy zgaszonym ekranie, wibruje i przypomina o serwisie w tle.</p><p class="muted">O plik APK poproś kogoś z ekipy.</p></div>
+export const AndroidInfo = ({ onStay, ...profile }) => html`<div class="page wizard"><img class="wizardlogo" src="img/icon-192.png" alt="Logo SzuroBuro"/><h1 class="accent center">${APP_NAME}</h1><p class="muted center">To jest wersja Web iOS, przeznaczona dla iPhone’a</p>
+    <div class="card selected"><b class="title">Na Androida jest natywna aplikacja APK</b><p>Zainstaluj ją zamiast tej strony. Nagrywa trasę także przy zgaszonym ekranie, wibruje i przypomina o serwisie w tle.</p>${configured ? html`<${ApkDownload} ...${profile}/>` : html`<p class="muted">O plik APK poproś kogoś z ekipy.</p>`}</div>
     <p class="small muted">Masz już dane w tej wersji? Zapisz kopię w Ustawieniach i przywróć ją w aplikacji na Androida.</p>
     <div class="center"><${Btn} kind="text" onClick=${() => { choice.set({ androidStay: true }); onStay(); }}>Zostaję w wersji Web<//></div></div>`;
 /** Wpisy nowsze niż ostatnio widziane; wersja 1.1 jeszcze ich nie zapamiętywała. */

@@ -91,7 +91,7 @@ function App() {
   const finished = settings.mthMode === OFF ? [] : data.bikes.map(b => [b, finishedRides(data, b.id, now, settings.mthGap * 3600000, !!ride.recordingId)]).filter(([, r]) => ridesMth(r, settings.mthCorrection) > 0);
   useEffect(() => { if (settings.mthMode === AUTO) for (const [b, rides] of finished) { const add = ridesMth(rides, settings.mthCorrection); update(addMth(garage.data, b.id, add, 'SESSION', rides)); toast(`${b.name}: doliczono ${hours(add)} mth`, true); } });
   const saveBike = f => update({ ...garage.data, bikes: garage.data.bikes.map(b => b.id === bike.id ? f(b) : b) }), item = plan.find(i => i.task.category === selected);
-  if (android) return html`<div class="backdrop"/><main class="scroll"><${AndroidInfo} onStay=${() => setAndroid(false)}/></main><${Toasts}/>`;
+  if (android) return html`<div class="backdrop"/><main class="scroll"><${AndroidInfo} driver=${data.driver} level=${level} onProfile=${(nick, lv) => update({ ...withLevel(garage.data, lv), driver: nick })} onStay=${() => setAndroid(false)}/></main><${Toasts}/>`;
   if (welcome) return html`<div class="backdrop"/><main class="scroll"><${Welcome} onStay=${() => setWelcome(false)}/></main><${Toasts}/>`;
   if (wizard) return html`<div class="backdrop"/><main class="scroll"><${Onboarding} data=${data} id=${data.onboarded ? nextBikeId(data) : data.activeId} base=${newBike(0)} onSkip=${() => { update({ ...data, onboarded: true }); setWizard(false); }} onSave=${d => { update(d); setWizard(false); go(HOME); }}/></main><${Toasts}/>`;
   const bar = !riding || !ride.fullscreen && (page !== RIDE || !ride.guided);
@@ -107,7 +107,7 @@ function App() {
       : page === CHAT ? html`<${ChatScreen} onAccount=${() => go(ACCOUNT)}/>`
       : page === SETTINGS ? html`<${SettingsScreen} data=${data} recording=${!!ride.recordingId} onDriver=${driver => update({ ...garage.data, driver })} onLevel=${() => setOpen('level')} onAccount=${() => go(ACCOUNT)} onAbout=${() => go(ABOUT)} onRestored=${() => { sessionStorage.setItem('sb.toast', 'Kopia przywrócona'); location.reload(); }}/>`
       : page === TIPS ? html`<${IosTipsScreen}/>`
-      : html`<${AboutScreen} driver=${data.driver} onRequest=${() => setOpen('request')} onWizard=${() => setWizard(true)}/>`}</div></main>`}
+      : html`<${AboutScreen} driver=${data.driver} level=${level} onProfile=${(nick, lv) => update({ ...withLevel(garage.data, lv), driver: nick })} onRequest=${() => setOpen('request')} onWizard=${() => setWizard(true)}/>`}</div></main>`}
     ${bar && html`<${TabBar} page=${page} unread=${chat.unread} onGo=${go} onMenu=${() => setMenu(true)}/>`}
     ${menu && html`<${Sheet} onDismiss=${() => setMenu(false)} label="Menu">${MENU.map(([title, items]) => html`<section class="menugroup"><h2>${title}</h2><div>${items.filter(([p]) => p !== ACCOUNT && p !== CHAT || configured).map(([p, icon, short]) => html`<button type="button" class=${`menuitem ${p === page ? 'on' : ''}`} aria-current=${p === page ? 'page' : undefined} onClick=${() => go(p)}><${Icon} name=${icon}/><span>${short || p}</span>${p === CHAT && chat.unread > 0 && html`<b class="count" aria-label=${`Nieprzeczytane: ${chat.unread}`}>${chat.unread > 99 ? '99+' : chat.unread}</b>`}</button>`)}</div></section>`)}<//>`}
     ${!ride.guided && !ride.recordingId && html`<${WhatsNew} known=${known}/>`}

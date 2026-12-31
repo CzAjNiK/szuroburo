@@ -102,6 +102,10 @@ export const api = {
     try { await request('PATCH', `rest/v1/profiles?id=eq.${s.userId}`, { avatar }, s.accessToken); }
     catch (e) { throw ['PGRST204', '42703', '42501'].includes(e.code) ? new CommunityError('Serwer ekipy nie obsługuje jeszcze avatarów. Admin musi uruchomić aktualizację bazy danych.', 'old_server', e.status) : e; }
   },
+  /** Ostatnie wydanie na Androida albo null; widzą je tylko osoby z ekipy. */
+  latestRelease: async s => (await rows(s, 'app_releases?select=version_name,apk_path,size_bytes&order=version_code.desc&limit=1'))[0] ?? null,
+  /** Link do pobrania APK, ważny 2 minuty; każde pobranie dostaje nowy. */
+  async releaseUrl(s, r) { const o = await request('POST', `storage/v1/object/sign/releases/${r.apk_path}`, { expiresIn: 120 }, s.accessToken); return `${BASE}/storage/v1${o.signedURL}&download=${encodeURIComponent(`SzuroBuro-${r.version_name}.apk`)}`; },
   createCrew: (s, name) => rpc(s, 'create_group', { group_name: name }),
   async joinCrew(s, code) {
     const status = (await rpc(s, 'join_group', { invite_code: code }))?.status;

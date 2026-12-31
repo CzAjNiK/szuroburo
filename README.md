@@ -25,7 +25,7 @@ Znajomym wystarczy wysłać adres strony: w Safari zobaczą ekran powitalny z t�
 
 Ikona dostaje nazwę „SzuroBuro Garage&Ride” (`apple-mobile-web-app-title` w `index.html` i `manifest.webmanifest`). iOS nie zmienia nazwy już dodanych ikon. Usunięcie ikony kasuje dane, więc przed ponownym dodaniem trzeba zapisać kopię.
 
-Na Androidzie strona najpierw informuje o natywnej aplikacji APK. Różnice w działaniu na iOS są opisane w aplikacji: Menu → Wskazówki iOS.
+Na Androidzie strona najpierw informuje o natywnej aplikacji i po zalogowaniu daje ekipie link do ostatniego wydania APK, ważny 2 minuty (`ApkDownload`). Różnice w działaniu na iOS są opisane w aplikacji: Menu → Wskazówki iOS.
 
 Bez instalacji iOS może usunąć dane strony po 7 dniach bez wizyty. Aplikacja z ikony ma osobne dane niż karta w Safari.
 Garaż i trasy z Androida przeniesiesz kopią: Ustawienia → Dane i pamięć → Zapisz kopię, a na iPhonie Przywróć.

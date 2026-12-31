@@ -22,12 +22,12 @@ export const useFullscreen = () => useBack(() => { ride.fullscreen = false; chan
 /** Wysokość elementu, żeby mapa wiedziała, ile zasłaniają panele. */
 export function useHeight() { const ref = useRef(null), [h, set] = useState(0); useEffect(() => { const el = ref.current; if (!el) { set(0); return; } const o = new ResizeObserver(() => set(Math.round(el.getBoundingClientRect().height))); o.observe(el); return () => o.disconnect(); }, [ref.current]); return [ref, h]; }
 
-export const MapLayerSwitches = () => html`<${Switch} label="Nazwy miejscowości" detail="Na zdjęciach satelitarnych" on=${settings.mapNames} onChange=${v => { settings.mapNames = v; }}/>
+export const MapLayerSwitches = ({ memory = true }) => html`<${Switch} label="Nazwy miejscowości" detail="Na zdjęciach satelitarnych" on=${settings.mapNames} onChange=${v => { settings.mapNames = v; }}/>
   <${Switch} label="Główne drogi" detail="Krajowe i wojewódzkie, delikatnie na zdjęciach satelitarnych" on=${settings.mapRoads} onChange=${v => { settings.mapRoads = v; }}/>
   <${Switch} label="Legalne drogi gruntowe" detail="Mocna zieleń: wjazd dozwolony według mapy lub droga publiczna. Blada: polna bez znanego zakazu. Znak w terenie jest ważniejszy." on=${settings.legalRoads} onChange=${v => { settings.legalRoads = v; }}/>
   <${Switch} label="Szacowana sieć przejezdna" detail="Kreskowana zieleń: ścieżki i przerwy między drogami, prawdopodobnie przejezdne. Cienka kremowa: drogi lokalne, które to łączą. Kreskowany pomarańcz: drogi leśne, przejezdne, ale bez prawa wjazdu." on=${settings.guessRoads} onChange=${v => { settings.guessRoads = v; }}/>
   <${Switch} label="Przejezdne trasy" detail="Turkusowa: przejezdna. Kreskowana: jeszcze niesprawdzona. Czerwona: nieprzejezdna. Zielona: z Twoim oznaczeniem, że wolno." on=${settings.crewLanes} onChange=${v => { settings.crewLanes = v; }}/>
-  <${Switch} label="Moje przejazdy" detail="Drogi z nagranych i zapamiętanych jazd (limonkowe linie) są dla planera przejezdne, także w trybie „Legalnie”. Prawo wjazdu sprawdź na miejscu. Trasy potwierdzone przez Ciebie (zielone z czerwoną obwódką) działają zawsze." on=${settings.ownRides} onChange=${v => { settings.ownRides = v; }}/><${RideMemory}/>`;
+  <${Switch} label="Moje przejazdy" detail="Drogi z nagranych i zapamiętanych jazd (limonkowe linie) są dla planera przejezdne, także w trybie „Legalnie”. Prawo wjazdu sprawdź na miejscu. Trasy potwierdzone przez Ciebie (zielone z czerwoną obwódką) działają zawsze." on=${settings.ownRides} onChange=${v => { settings.ownRides = v; }}/>${memory && html`<${RideMemory}/>`}`;
 /** Zapamiętywanie dróg w nawigacji i wspólna baza ekipy. */
 function RideMemory() {
   const [ask, setAsk] = useState(''), km = ride.memoryKm, close = () => setAsk(''), done = () => { close(); changed(); };
@@ -42,11 +42,13 @@ function RideMemory() {
 }
 const Choice = ({ icon, title, detail, onClick }) => html`<button type="button" class="choice" onClick=${onClick}><${Icon} name=${icon} class="accent"/><span>${title}<small>${detail}</small></span></button>`;
 const TypeRow = ({ type, onClick }) => html`<button type="button" class="choice" onClick=${onClick}><${PlaceBadge} type=${type.id} size=${38}/><span>${type.label}<small>${type.legend}</small></span></button>`;
-const LegendSheet = ({ hidden, onToggle, onDismiss }) => html`<${Sheet} onDismiss=${onDismiss} label="Legenda"><b class="big">Legenda</b><p class="small muted">Wyłącz rodzaj, aby ukryć go na mapie.</p>
-  ${PLACE_TYPES.filter(t => t.id !== 'lodge').map(t => html`<${Switch} icon=${html`<${PlaceBadge} type=${t.id}/>`} label=${`${t.label} (${crew.places.filter(p => p.type === t.id).length})`} detail=${t.legend} on=${!hidden.has(t.id)} onChange=${v => onToggle(t.id, v)}/>`)}
-  <p class="muted">Te warstwy widać też na ekranie „Trasa”.</p>
-  ${SPOT_KINDS.map(k => html`<${Switch} icon=${html`<span class="signbox"><${SpotIcon} kind=${k.id} size=${30}/></span>`} label=${`${k.label} (${spotLayers[k.id].length + (k.id === 'lodge' ? crew.places.filter(p => p.type === 'lodge').length : 0)})`} detail=${k.legend} on=${!hidden.has(k.id)} onChange=${v => onToggle(k.id, v)}/>`)}
-  <${MapLayerSwitches}/><p class="small muted">Kółko z liczbą to kilka miejsc obok siebie. Dotknij go, aby przybliżyć.</p><//>`;
+const toggleKind = (id, on) => { const s = hiddenKinds(); on ? s.delete(id) : s.add(id); saveHidden(s); };
+/** Legenda jest też filtrem; na ekranie trasy (riding) tylko punkty i warstwy mapy, bez rodzajów z GTA MODE. */
+export const LegendSheet = ({ hidden, riding, onDismiss }) => html`<${Sheet} onDismiss=${onDismiss} label="Legenda"><b class="big">Legenda</b><p class="small muted">${riding ? 'Wyłącz rodzaj, aby ukryć go na mapie. Ustawienie jest wspólne z mapą ekipy.' : 'Wyłącz rodzaj, aby ukryć go na mapie.'}</p>
+  ${!riding && PLACE_TYPES.filter(t => t.id !== 'lodge').map(t => html`<${Switch} icon=${html`<${PlaceBadge} type=${t.id}/>`} label=${`${t.label} (${crew.places.filter(p => p.type === t.id).length})`} detail=${t.legend} on=${!hidden.has(t.id)} onChange=${v => toggleKind(t.id, v)}/>`)}
+  ${!riding && html`<p class="muted">Te warstwy widać też na ekranie „Trasa”.</p>`}
+  ${SPOT_KINDS.map(k => html`<${Switch} icon=${html`<span class="signbox"><${SpotIcon} kind=${k.id} size=${30}/></span>`} label=${`${k.label} (${spotLayers[k.id].length + (k.id === 'lodge' ? crew.places.filter(p => p.type === 'lodge').length : 0)})`} detail=${k.legend} on=${!hidden.has(k.id)} onChange=${v => toggleKind(k.id, v)}/>`)}
+  <${MapLayerSwitches} memory=${!riding}/>${!riding && html`<p class="small muted">Kółko z liczbą to kilka miejsc obok siebie. Dotknij go, aby przybliżyć.</p>`}<//>`;
 
 const listPrefs = prefs('gta_list'), GONE = 'Były członek ekipy';
 const LANES = 'drogi', LaneBadge = () => html`<span class="badge" style="width:40px;height:40px;background:#0E8FA8"><${Icon} name="route" size=${22}/></span>`;
@@ -101,7 +103,7 @@ export function GtaScreen({ accent, onBack, onRide, onAccount }) {
         ${(!preview || crew.error) && html`<p class=${`small ${crew.error ? 'soon' : 'muted'}`}>${hint}</p>`}
         <div class="row three">${outside ? html`<${Btn} icon="person" onClick=${onAccount}>Konto ekipy<//>` : html`<${Btn} icon="add_location" disabled=${!ready} onClick=${() => { setAddPos(null); setSheet('ADD'); }}>Dodaj<//><${Btn} kind="outline" onClick=${() => setSheet('LIST')}>Lista<//>`}<${Btn} kind="outline" onClick=${() => setSheet('LEGEND')}>Legenda<//></div></section></div>`}
     ${sheet === 'SHARE' && html`<${ShareSheet} onDismiss=${dismiss} onPerson=${p => { dismiss(); show([p.pos]); setNear([p.id]); }}/>`}${together && html`<${PeopleSheet} ids=${together} onPick=${setNear} onDismiss=${() => setNear(null)} onGuide=${p => { setNear(null); guide(p.pos, p.nick); }}/>`}
-    ${sheet === 'LEGEND' && html`<${LegendSheet} hidden=${hidden} onDismiss=${dismiss} onToggle=${(id, on) => { const s = new Set(hidden); on ? s.delete(id) : s.add(id); saveHidden(s); }}/>`}
+    ${sheet === 'LEGEND' && html`<${LegendSheet} hidden=${hidden} onDismiss=${dismiss}/>`}
     ${sheet === 'LIST' && html`<${PlaceList} title="Miejsca ekipy" places=${shown} here=${here} unfolded=${unfolded} onFold=${id => setUnfolded(unfolded.includes(id) ? unfolded.filter(x => x !== id) : [...unfolded, id])} lanes=${crew.lanes} onLane=${l => { dismiss(); show(l.points); setLane(l.id); }} onDismiss=${dismiss} onOpen=${p => { dismiss(); show([p.start]); setOpen(p.id); }}/>`}
     ${sheet === 'ADD' && html`<${Sheet} onDismiss=${dismiss} label="Co dodajesz?"><b class="big">Co dodajesz?</b><p class="muted">Nagraj przejazd albo użyj zapisanej trasy</p>${PLACE_TYPES.filter(t => !t.spot).map(t => html`<${TypeRow} type=${t} onClick=${() => { setAddType(t.id); setSheet('HOW'); }}/>`)}
       <p class="muted">Droga, której brakuje na mapie</p><${Choice} icon="edit" title="Dorysuj drogę" detail="Narysujesz ją palcem, a ekipa potwierdzi, czy da się przejechać" onClick=${() => { dismiss(); crew.drawingAt = addPos || middle(); changed(); }}/>

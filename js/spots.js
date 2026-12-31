@@ -56,7 +56,7 @@ async function load(kind, p) {
 export const publicSpots = (hidden, places) => SPOT_KINDS.filter(k => !hidden.has(k.id)).flatMap(k => spotLayers[k.id].filter(s => !places.some(p => p.type === k.placeType && distanceMeters(p.start, s.pos) < SAME_TRACK)));
 /** To samo dla ekranu trasy: tory i leśniczówki ekipy dochodzą jako zwykłe punkty. */
 export function rideSpots(hidden, places) {
-  const own = places.filter(p => SPOT_KINDS.some(k => k.placeType === p.type) && !hidden.has(p.type));
+  const own = places.filter(p => SPOT_KINDS.some(k => k.placeType === p.type && !hidden.has(k.id)) && !hidden.has(p.type));
   return [...publicSpots(hidden, own), ...own.map(p => {
     const kind = SPOT_KINDS.find(k => k.placeType === p.type).id, known = spotLayers[kind].map(s => [distanceMeters(s.pos, p.start), s]).filter(a => a[0] < SAME_TRACK).sort((a, b) => a[0] - b[0])[0]?.[1];
     return { kind, name: p.name, pos: p.start, details: [p.description || null, p.author ? `Dodane przez: ${p.author}` : null, ...known?.details || []].filter(Boolean), website: known?.website ?? null, phone: known?.phone ?? null, crew: true };

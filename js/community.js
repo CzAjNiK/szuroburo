@@ -20,6 +20,7 @@ const MESSAGES = {
   group_exists: 'Ekipa już istnieje. Poproś admina o kod zaproszenia.', not_admin: 'Tę zmianę może zrobić tylko admin ekipy.', not_member: 'Nie należysz już do tej ekipy.',
   PGRST202: 'Serwer ekipy nie jest jeszcze przygotowany: uruchom najnowszy plik z supabase/migrations.', PGRST205: 'Serwer ekipy nie jest jeszcze przygotowany: uruchom najnowszy plik z supabase/migrations.',
   guest: 'Rodzic i Widz tylko oglądają mapę ekipy.', last_admin: 'To jedyny admin. Najpierw daj tę rangę komuś innemu.', no_person: 'Tej osoby nie ma już w ekipie albo ma inną rangę. Odśwież listę.', no_watch: 'Nie da się tego ustawić. Odśwież listę osób.',
+  not_app_admin: 'To może zrobić tylko admin aplikacji.', no_crew: 'Tej ekipy już nie ma. Odśwież listę.', own_crew: 'Własnej ekipy nie usuniesz stąd. Użyj „Opuść ekipę”.',
   no_result: 'Tego wyniku już nie ma w rankingu.', no_place: 'Tego miejsca już nie ma na mapie.', photo_taken: 'To miejsce ma już zdjęcie.',
   'Bucket not found': 'Serwer nie przyjmuje jeszcze zdjęć: uruchom najnowszy plik z supabase/migrations.', NoSuchBucket: 'Serwer nie przyjmuje jeszcze zdjęć: uruchom najnowszy plik z supabase/migrations.',
   not_completed: 'Ocenić można dopiero po zaliczeniu miejsca.', not_allowed: 'Miejsce może zmienić tylko osoba, która je dodała, albo admin ekipy.', 42501: 'Miejsce może zmienić tylko osoba, która je dodała, albo admin ekipy.',
@@ -73,7 +74,7 @@ export function showFaces(list) { faces.clear(); bikes.clear(); for (const o of 
 export function addedCounts(o) { const n = {}; for (const x of [...o?.places || [], ...o?.routes || [], ...o?.roads || []]) if (x.author_id) n[x.author_id] = (n[x.author_id] || 0) + 1; return n; }
 
 /** Rangi w ekipie: [id, nazwa, opis]. Odpowiednik: Role.kt */
-export const ROLES = [['admin', 'Admin', 'Zmienia rangi, usuwa osoby i cudze miejsca, zaprasza i wydaje aplikację na Androida'], ['member', 'Jeżdżący', 'Widzi ekipę na mapie, dodaje miejsca i pisze na czacie'], ['child', 'Dziecko', 'Jeździ jak reszta ekipy, ale bez czatu, chyba że admin zezwoli'],
+export const ROLES = [['admin', 'Admin', 'Zmienia rangi, usuwa osoby i cudze miejsca oraz zaprasza do ekipy'], ['member', 'Jeżdżący', 'Widzi ekipę na mapie, dodaje miejsca i pisze na czacie'], ['child', 'Dziecko', 'Jeździ jak reszta ekipy, ale bez czatu, chyba że admin zezwoli'],
   ['parent', 'Rodzic', 'Obserwuje dziecko lub inną osobę, która się na to zgodzi. Tylko ogląda, bez czatu'], ['viewer', 'Widz', 'Ogląda GTA MODE: miejsca, wyniki i osoby, które się na to zgodzą. Bez czatu']];
 /** Ikony osób na mapie; bez własnego wyboru decyduje ranga. Odpowiednik: MapIcon w Glide.kt */
 export const MAP_ICONS = [['moto', 'Motocykl'], ['car', 'Samochód'], ['person', 'Pieszo']];
@@ -154,6 +155,15 @@ export const api = {
   sharePosition: (s, fix, heading, age, left) => rpc(s, 'share_position', { p_lat: fix.pos.lat, p_lon: fix.pos.lon, p_accuracy: Math.min(100000, Math.max(0, fix.accuracy || 0)), p_heading: heading, p_age: age, p_left: left }),
   stopSharing: s => rpc(s, 'stop_sharing', {}),
   positions: async s => { const a = await rpc(s, 'crew_positions_now', {}); return Array.isArray(a) ? a : []; },
+  /** Panel admina aplikacji: inne ekipy albo null, gdy to nie admin aplikacji. */
+  appCrews: s => rpc(s, 'app_crews', {}),
+  appPlaces: (s, crew) => rpc(s, 'app_places', { crew }),
+  appRenameCrew: (s, crew, name) => rpc(s, 'app_rename_crew', { crew, new_name: name }),
+  appSetRole: (s, crew, member, role) => rpc(s, 'app_set_role', { crew, member, new_role: role }),
+  appRemoveMember: (s, crew, member) => rpc(s, 'app_remove_member', { crew, member }),
+  appDeleteCrew: (s, crew) => rpc(s, 'app_delete_crew', { crew }),
+  appUpdatePlace: (s, place, name, note) => rpc(s, 'app_update_place', { place, new_name: name, note }),
+  appDeletePlace: (s, place) => rpc(s, 'app_delete_place', { place }),
   leaveCrew: (s, id) => rpc(s, 'leave_group', { target_group: id }),
   deleteAccount: s => rpc(s, 'delete_account', {}),
   /** Surowe dane mapy; w tej samej postaci trafiają do pamięci offline. */

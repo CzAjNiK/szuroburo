@@ -12,6 +12,7 @@ import { Medallion } from './bikes.js';
 import { crew as crewMap } from './crew.js';
 import { share, useCrewPeople, presence, Presence, WatchList } from './share.js';
 import { ride } from './ride.js';
+import { AppPanel } from './appadmin.js';
 import { push, PushSwitch } from './push.js';
 import { LevelPicker } from './service.js';
 import { MthSettings } from './mth.js';
@@ -85,6 +86,7 @@ export function SettingsScreen({ data, recording, onDriver, onLevel, onAccount, 
 
 /** [wersja, ...zmiany] od najnowszej; nowe dopisuj na początku, a wydanych nie zmieniaj, bo okno po aktualizacji pokazuje wpisy nad ostatnio widzianym. */
 const OLDER = 'Wcześniejsze wersje', NEWS = [
+  ['2.9.2', 'Admin aplikacji może w „Konto ekipy” zarządzać innymi ekipami i miejscami na ich mapach. Nie widzi ich czatu ani pozycji'],
   ['2.9.1', 'Instrukcje w menu: ekran „Technikalia serwisowe” ma teraz oba przyciski po polsku'],
   ['2.9', 'Samouczek w menu: opis wszystkich funkcji w rozwijanych rozdziałach, z przyciskiem do właściwego ekranu', 'Osoby z ekipy jadą po mapie na żywo: motocykl przesuwa się płynnie, a pozycja odświeża się co około 5 sekund zamiast co 20', 'Rodzic ma na mapie samochód, a Widz ikonę pieszego. Własną ikonę zmienisz pod ikoną osoby na mapie. Rodzic i Widz też mogą pokazać jeżdżącym, gdzie są, ale tylko gdy sami to włączą'],
   ['2.8', 'Rangi w ekipie: przy rejestracji i dołączaniu wybierasz Jeżdżący, Dziecko, Rodzic albo Widz. Rodzic i Widz oglądają mapę ekipy, ale niczego na niej nie zmieniają', 'Rodzic i Widz zobaczą Twoją pozycję tylko wtedy, gdy im na to zezwolisz. Prośby i zgody są w „Konto ekipy” i pod ikoną osoby na mapie', 'Admin zmienia rangi po dotknięciu osoby w „Konto ekipy”. Tam też włącza czat dziecku, a kod dla gości wpuszcza tylko Rodzica i Widza'],
@@ -178,6 +180,7 @@ function CrewScreen({ session, driver, level, onProfile, onClosed }) {
       ${crew.members.some(m => m.userId !== session.userId && isGuest(m.role) !== isGuest(me?.role)) && html`<${Section} title="Podgląd pozycji" icon="person"><${WatchList}/><//>`}
       ${me && mayChat(me) && html`<${Section} title="Powiadomienia" icon="chat"><${PushSwitch}/><//>`}
       ${admin && html`<${Section} title="Zaproszenia" icon="add">${!invite ? html`<p class="muted">Kod działa 14 dni i pozwala dołączyć 20 osobom. Ze zwykłym każdy sam wybiera rangę poza adminem, a kod dla gości wpuszcza tylko Rodzica i Widza.</p>` : html`<b class="invite accent">${pretty}</b><p class="small muted">${invite.guests ? 'Tylko dla Rodzica i Widza. ' : ''}Ważny do ${dayText(invite.expiresAt)}. Zapisz go lub wyślij teraz, później nie da się go podejrzeć.</p><${Btn} class="wide" onClick=${send}>Wyślij kod<//>`}<${Btn} kind="outline" class="wide" disabled=${busy} onClick=${() => run(async s => setInvite(await api.createInvite(s, crew.id)))}>Nowy kod<//><${Btn} kind="outline" class="wide" disabled=${busy} onClick=${() => run(async s => setInvite(await api.createInvite(s, crew.id, true)))}>Nowy kod dla gości<//><div><${Btn} kind="text" disabled=${busy} onClick=${() => setQuestion('revoke')}>Unieważnij wszystkie kody<//></div><//>`}`}
+    <${AppPanel} onClosed=${onClosed}/>
     <${Btn} kind="outline" class="wide" disabled=${busy} onClick=${() => close(null)}>Wyloguj<//>${crew && html`<div><${Btn} kind="text" danger disabled=${busy} onClick=${() => setQuestion('leave')}>Opuść ekipę<//></div>`}<div><${Btn} kind="text" danger disabled=${busy} onClick=${() => setQuestion('delete')}>Usuń konto<//></div>
     ${person && html`<${PersonSheet} person=${person} me=${person.userId === session.userId} map=${map} admin=${admin} busy=${busy} error=${message} onRole=${r => run(s => api.setRole(s, crew.id, person.userId, r), () => { setInvite(null); crewMap.people(); })} onChat=${on => run(s => api.setChat(s, crew.id, person.userId, on))} onDismiss=${() => setPerson(null)}/>`}
     ${removing && html`<${Confirm} title=${`Usunąć ${removing.nick} z ekipy?`} text="Ta osoba straci dostęp do miejscówek i rankingów. Dotychczasowe kody zaproszeń przestaną działać." onDismiss=${() => setRemoving(null)} onConfirm=${() => { const m = removing; setRemoving(null); setInvite(null); run(s => api.removeMember(s, crew.id, m.userId)); }}/>`}

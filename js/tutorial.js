@@ -81,6 +81,7 @@ const CHAPTERS = [
     ['Jeżdżący i Dziecko', 'Mają pełny dostęp do mapy ekipy. Dziecko nie ma czatu, chyba że admin go włączy.'],
     ['Rodzic i Widz', 'Oglądają mapę bez dodawania i bez czatu. Pozycję danej osoby widzą dopiero po jej zgodzie: proszą o nią w „Podgląd pozycji”, a zgodę można cofnąć w każdej chwili.'],
     ['Admin', 'Tworzy kody, także osobne dla gości, zmienia rangi po dotknięciu osoby i może ją usunąć z ekipy.'],
+    ['Admin aplikacji', '„Admin aplikacji” na dole ekranu „Konto ekipy” ma tylko osoba prowadząca aplikację. Zmienia nazwy innych ekip, ich rangi, osoby i miejsca na mapie, ale nie widzi czatu ani pozycji. Tylko ona wydaje też nowe wersje na Androida.'],
     ['Karta osoby', 'Avatar, motocykl, styl jazdy i liczba dodanych miejsc. Swój avatar zmienisz, dotykając go.']
   ]],
   ['Czat ekipy', 'chat', 'Konto ekipy', 'Otwórz konto', [

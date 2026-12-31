@@ -81,7 +81,11 @@ export const api = {
   refresh: async s => required(await call('POST', 'token?grant_type=refresh_token', { refresh_token: s.refreshToken })),
   signOut: s => call('POST', 'logout?scope=local', null, s.accessToken),
   async profile(s) { const p = (await rows(s, `profiles?select=nick,riding_level&id=eq.${s.userId}`))[0]; return p ? { nick: p.nick, level: p.riding_level } : null; },
-  updateProfile: (s, p) => request('PATCH', `rest/v1/profiles?id=eq.${s.userId}`, { nick: p.nick, riding_level: p.level }, s.accessToken),
+  /** Baza bez migracji poziomów zna tylko 1–3; do tego czasu ekipa widzi poziom środkowy, a konto działa. */
+  async updateProfile(s, p) {
+    const send = level => request('PATCH', `rest/v1/profiles?id=eq.${s.userId}`, { nick: p.nick, riding_level: level }, s.accessToken);
+    try { await send(p.level); } catch (e) { if (e.status !== 400 || p.level <= 3) throw e; await send(2); }
+  },
   /** Ekipa użytkownika albo null, gdy jeszcze do żadnej nie należy. */
   async crew(s) {
     const own = (await rows(s, `group_members?select=group_id,groups(name)&user_id=eq.${s.userId}&order=joined_at&limit=1`))[0]; if (!own) return null;

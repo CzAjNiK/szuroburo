@@ -119,11 +119,15 @@ export const canUndo = (d, e) => !d.mthLog.some(x => x.bikeId === e.bikeId && x.
 export const undoMth = (d, e, returnRides) => !d.mthLog.some(x => x.id === e.id) || !canUndo(d, e) ? d : { ...d, bikes: d.bikes.map(b => b.id === e.bikeId ? { ...b, hours: Math.max(0, cents(b.hours - e.delta)) } : b), mthRides: returnRides ? [...d.mthRides, ...e.rides] : d.mthRides, mthLog: d.mthLog.filter(x => x.id !== e.id) };
 
 // --- styl jazdy ---
+/** Od najspokojniejszego. Numery trafiają do zapisu i na serwer, więc nowe poziomy mają kolejne wolne; sport to część drogi od terminu zwykłego do sportowego. */
 export const LEVELS = [
-  { id: 1, label: 'Amator', hint: 'Rekreacja i turystyka: terminy dla zwykłej jazdy' },
-  { id: 2, label: 'Średniozaawansowany', hint: 'Regularne treningi: połowa drogi między terminami, wyliczona przez aplikację' },
-  { id: 3, label: 'Pro', hint: 'Zawody i pełny gaz: najkrótsze terminy, sportowe' }
+  { id: 1, sport: 0, label: 'Amator', hint: 'Rekreacja i turystyka: terminy dla zwykłej jazdy' },
+  { id: 4, sport: .25, label: 'Regularny', hint: 'Częste wyjazdy w teren, umiarkowane tempo: ćwierć drogi od terminów zwykłych do sportowych' },
+  { id: 2, sport: .5, label: 'Średniozaawansowany', hint: 'Regularne treningi: połowa drogi między terminami, wyliczona przez aplikację' },
+  { id: 5, sport: .75, label: 'Zaawansowany', hint: 'Szybka jazda i ciężki teren, czasem zawody: trzy czwarte drogi do terminów sportowych' },
+  { id: 3, sport: 1, label: 'Pro', hint: 'Zawody i pełny gaz: najkrótsze terminy, sportowe' }
 ];
+export const levelName = id => LEVELS.find(l => l.id === id)?.label;
 export const levelFrom = s => LEVELS.find(l => String(s) === String(l.id) || String(s).toLowerCase() === l.label.toLowerCase())?.id ?? null;
 export const ridingLevel = d => levelFrom(d.level) ?? 2;
 /** Przelicza tylko te interwały, które równały się dawnemu zaleceniu; wpisane ręcznie zostają. */
@@ -168,8 +172,8 @@ export function capacityClass(bike) {
   return n === undefined ? null : CAPACITIES.reduce((a, b) => Math.abs(b - n) < Math.abs(a - n) ? b : a);
 }
 const e = (mth, sport = mth, months = null, text = null) => ({ mth, sport, months, text });
-/** Instrukcje mają najwyżej dwie kolumny; poziom środkowy to średnia. */
-const forLevel = (d, level) => level === 1 ? d.mth : level === 3 ? d.sport : d.mth != null && d.sport != null ? (d.mth + d.sport) / 2 : d.mth;
+/** Instrukcje mają najwyżej dwie kolumny; poziomy pośrednie leżą między nimi, w dół do 0,5 mth. */
+const forLevel = (d, level) => d.mth == null || d.mth === d.sport ? d.mth : Math.floor((d.mth + (d.sport - d.mth) * LEVELS.find(l => l.id === level).sport) * 2) / 2;
 // Wartości przepisane z tabel serwisowych instrukcji obsługi; druga liczba to „when used for motorsports”.
 const carb2T = { 'Olej': e(20), 'Filtr powietrza': e(20), 'Świeca': e(20), 'Napęd': e(20), 'Przegląd okresowy': e(20), 'Tłumik': e(20), 'Zawór wydechowy': e(40), 'Sprzęgło': e(40), 'Zawieszenie': e(40), 'Łożysko wahacza': e(40), 'Rozrusznik': e(40), 'Tłok': e(80, 40), 'Stan cylindra': e(80, 40), 'Korba': e(80, 40), 'Łożyska silnika': e(80, 40), 'Gaźnik': e(80, 40, 12) };
 const injected2T = { 'Olej': e(40), 'Filtr powietrza': e(20, 10), 'Świeca': e(40), 'Napęd': e(20, 10), 'Przegląd okresowy': e(20, 10), 'Tłumik': e(20), 'Zawór wydechowy': e(40, 10), 'Sprzęgło': e(40, 10), 'Zawieszenie': e(40), 'Łożysko wahacza': e(20), 'Rozrusznik': e(80, 40), 'Filtr paliwa': e(80, 40, null, 'Wymień filtr paliwa'), 'Pompa oleju': e(80), 'Tłok': e(80, 40), 'Stan cylindra': e(80, 40), 'Korba': e(80, 40), 'Łożyska silnika': e(80, 40) };
@@ -222,7 +226,7 @@ export function serviceProfile(bike, level) {
     const due = h[t.category], note = due.sport !== due.mth ? ['Styl jazdy: ' + LEVELS.map(l => `${l.label} ${mthText(forLevel(due, l.id))}`).join(', ') + ' mth.'] : [];
     return { ...t, action: due.text || t.action, everyMth: forLevel(due, level), everyMonths: due.months, steps: [...t.steps, ...note], parts: manual?.parts[t.category] || '' };
   }).concat(yearly);
-  const levelNote = Object.values(h).every(d => d.mth === d.sport) ? 'To źródło podaje jeden termin dla każdego stylu jazdy.' : level === 2 ? 'Terminy pośrednie wyliczyła aplikacja ze zwykłych i sportowych.' : level === 3 ? 'Terminy sportowe tam, gdzie źródło je podaje.' : 'Terminy dla zwykłej jazdy.';
+  const levelNote = Object.values(h).every(d => d.mth === d.sport) ? 'To źródło podaje jeden termin dla każdego stylu jazdy.' : level === 1 ? 'Terminy dla zwykłej jazdy.' : level === 3 ? 'Terminy sportowe tam, gdzie źródło je podaje.' : 'Terminy pośrednie wyliczyła aplikacja ze zwykłych i sportowych.';
   if (!manual) return { source: `Plan orientacyjny ${bike.engineCycle} • ${bike.category}`, note: `Nie mam harmonogramu tego modelu. Terminy są wzorowane na KTM ${two ? 'EXC 2T' : sport ? 'SX-F' : 'EXC-F'} — porównaj je ze swoją instrukcją i w razie potrzeby zmień interwały.`, url: null, exact: false, tasks, levelNote };
   return manual.exact ? { source: `Instrukcja: ${manual.name}`, note: 'Harmonogram Twojego modelu i rocznika.', url: manual.url, exact: true, tasks, levelNote }
     : { source: `Najbliższa instrukcja: ${manual.name}`, note: 'Inny rocznik lub pokrewny model. Sprawdź, czy Twoja instrukcja podaje to samo.', url: manual.url, exact: false, tasks, levelNote };

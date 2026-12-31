@@ -1,6 +1,6 @@
 // Plan serwisowy, historia i notatki. Odpowiedniki: ServiceScreens.kt i NotesScreen.kt
 import { html, useState, useMemo, useBack, Icon, Btn, IconBtn, Field, Select, Progress, Dialog, Confirm, SectionHeader, EmptyState, Card, openLink, COLORS } from './ui.js';
-import { hours, mthText, parseMth, dateText, today, parseServiceDate, serviceProfile, baselineOf, LEVELS, levelChanges, levelFrom, OVERDUE, SOON, OK, UNKNOWN } from './garage.js';
+import { hours, mthText, parseMth, dateText, today, parseServiceDate, serviceProfile, baselineOf, LEVELS, levelName, levelChanges, levelFrom, OVERDUE, SOON, OK, UNKNOWN } from './garage.js';
 import { stampText } from './gta.js';
 
 export const stateColor = s => ({ [OVERDUE]: COLORS.late, [SOON]: COLORS.soon, [OK]: COLORS.good, [UNKNOWN]: COLORS.muted })[s];
@@ -22,8 +22,8 @@ export function ServicePlanScreen({ bike, level, plan, highlight, onOpen, onAdd,
   const rows = list => list.map(i => html`<${PlanRow} key=${i.task.category} item=${i} marked=${highlight === i.task.category} onClick=${() => onOpen(i.task.category)}/>`), section = (title, list) => list.length > 0 && html`<b class="title">${title}</b>${rows(list)}`;
   return html`<${Tabs} history=${false} onSelect=${onHistory}/><${Card}><b class="title">${bike.brand} ${bike.name} • ${hours(bike.hours)} mth</b>
       <p style=${{ color: stateColor(overdue.length ? OVERDUE : soon.length ? SOON : OK) }}>${overdue.length ? `Do zrobienia teraz: ${overdue.length}${soon.length ? ` • wkrótce: ${soon.length}` : ''}` : soon.length ? `Wkrótce: ${soon.length}` : 'Nic nie jest po terminie'}</p>
-      <b class="small accent">${profile.source}</b><p class="small muted">${profile.note}</p><${Btn} kind="outline" class="wide" icon="tune" onClick=${onLevel}>${level ? `Styl jazdy: ${LEVELS.find(l => l.id === level).label}` : 'Wybierz styl jazdy'}<//>
-      <p class=${`small ${level ? 'muted' : 'soon'}`}>${level ? profile.levelNote : `Do czasu wyboru terminy są jak dla poziomu ${LEVELS[1].label}.`}</p><${Btn} class="wide" icon="add" onClick=${onAdd}>Dodaj serwis<//>
+      <b class="small accent">${profile.source}</b><p class="small muted">${profile.note}</p><${Btn} kind="outline" class="wide" icon="tune" onClick=${onLevel}>${level ? `Styl jazdy: ${levelName(level)}` : 'Wybierz styl jazdy'}<//>
+      <p class=${`small ${level ? 'muted' : 'soon'}`}>${level ? profile.levelNote : `Do czasu wyboru terminy są jak dla poziomu ${levelName(2)}.`}</p><${Btn} class="wide" icon="add" onClick=${onAdd}>Dodaj serwis<//>
       ${profile.url && html`<${Btn} kind="text" icon="search" onClick=${() => openLink(profile.url)}>Otwórz źródło harmonogramu<//>`}<//>
     ${section('Zrób teraz', overdue)}${section('Wkrótce', soon)}
     ${long.length > 0 && html`<${Card} style=${{ borderColor: COLORS.soon }}><b class="soon">Interwały dłuższe niż ${profile.url ? 'w instrukcji' : 'w planie'}</b>${long.map(i => html`<p>${i.task.title}: masz ${mthText(i.interval)}, zalecane ${mthText(i.task.everyMth)} mth</p>`)}<div><${Btn} kind="outline" onClick=${onApply}>Ustaw zalecane<//></div><//>`}

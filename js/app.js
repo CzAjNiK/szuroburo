@@ -19,8 +19,16 @@ import { BikeHero, BikeEditor, Medallion, Onboarding } from './bikes.js';
 import { SettingsScreen, AboutScreen, AccountScreen, InstallHint, Welcome, needsInstall, IosTipsScreen, IosTipsHint, AndroidInfo, needsAndroidInfo, WhatsNew, applyScale, APP_NAME } from './screens.js';
 
 const HOME = 'Moje MOTO', PLAN = 'Najbliższy serwis', HISTORY = 'Historia serwisów', RIDE = 'Rejestruj trasę', GTA = 'GTA MODE', NOTES = 'Notatki', MANUAL = 'Wyszukaj service-manual', ACCOUNT = 'Konto ekipy', CHAT = 'Czat ekipy', SETTINGS = 'Ustawienia', TIPS = 'Wskazówki iOS', ABOUT = 'O aplikacji';
-const MENU = [[HOME, 'moto'], [PLAN, 'schedule'], [HISTORY, 'history'], [RIDE, 'route'], [GTA, 'climb'], [CHAT, 'chat'], [NOTES, 'notes'], [MANUAL, 'search'], [ACCOUNT, 'person'], [SETTINGS, 'tune'], [TIPS, 'phone'], [ABOUT, 'info']];
-const TABS = [['Moto', 'moto', HOME, [HOME]], ['Serwis', 'service', PLAN, [PLAN, HISTORY]], ['Trasa', 'route', RIDE, [RIDE, GTA]], ['Menu', 'menu', null, []]];
+/** Menu w grupach; trzeci element to krótsza nazwa na kafelku. */
+const MENU = [['Garaż', [[HOME, 'moto'], [PLAN, 'schedule'], [HISTORY, 'history'], [NOTES, 'notes'], [MANUAL, 'search', 'Instrukcje']]], ['Jazda i ekipa', [[RIDE, 'route'], [GTA, 'climb'], [CHAT, 'chat'], [ACCOUNT, 'person']]], ['Aplikacja', [[SETTINGS, 'tune'], [TIPS, 'phone'], [ABOUT, 'info']]]];
+/** Szybkie kafelki dolnego paska, przewijane w bok; „Menu” stoi obok nich na stałe i świeci na ekranach spoza paska. */
+const TABS = [['Moto', 'moto', HOME, [HOME]], ['Serwis', 'service', PLAN, [PLAN, HISTORY]], ['Trasa', 'route', RIDE, [RIDE]], ['GTA', 'climb', GTA, [GTA]], ['Czat', 'chat', CHAT, [CHAT]], ['Ekipa', 'person', ACCOUNT, [ACCOUNT]], ['Notatki', 'notes', NOTES, [NOTES]], ['Ustawienia', 'tune', SETTINGS, [SETTINGS]]].filter(t => configured || t[2] !== CHAT && t[2] !== ACCOUNT);
+function TabBar({ page, unread, onGo, onMenu }) {
+  const box = useRef(null), at = TABS.findIndex(t => t[3].includes(page));
+  useEffect(() => { const b = box.current, c = b.children[at]; if (c && (c.offsetLeft < b.scrollLeft || c.offsetLeft + c.offsetWidth > b.scrollLeft + b.clientWidth)) b.scrollTo({ left: c.offsetLeft - c.offsetWidth }); }, [at]);
+  const tab = (label, icon, on, dot, click) => html`<button type="button" key=${label} class=${on ? 'on' : ''} aria-current=${on ? 'page' : undefined} onClick=${click}><i><${Icon} name=${icon}/>${dot && html`<em class="dot" role="img" aria-label="Nowe wiadomości na czacie"/>`}</i>${label}</button>`;
+  return html`<nav class="tabbar"><div class="quick" ref=${box}>${TABS.map(([label, icon, to], i) => tab(label, icon, i === at, to === CHAT && unread > 0, () => onGo(to)))}</div>${tab('Menu', 'menu', at < 0, false, onMenu)}</nav>`;
+}
 
 /** Dane garażu; każda zmiana od razu trafia do pamięci telefonu. */
 const garage = { data: null, reminders: [] };
@@ -100,8 +108,8 @@ function App() {
       : page === SETTINGS ? html`<${SettingsScreen} data=${data} recording=${!!ride.recordingId} onDriver=${driver => update({ ...garage.data, driver })} onLevel=${() => setOpen('level')} onAccount=${() => go(ACCOUNT)} onAbout=${() => go(ABOUT)} onRestored=${() => { sessionStorage.setItem('sb.toast', 'Kopia przywrócona'); location.reload(); }}/>`
       : page === TIPS ? html`<${IosTipsScreen}/>`
       : html`<${AboutScreen} driver=${data.driver} onRequest=${() => setOpen('request')} onWizard=${() => setWizard(true)}/>`}</div></main>`}
-    ${bar && html`<nav class="tabbar">${TABS.map(([label, icon, to, pages]) => html`<button type="button" key=${label} class=${pages.includes(page) ? 'on' : ''} aria-current=${pages.includes(page) ? 'page' : undefined} onClick=${() => to ? go(to) : setMenu(true)}><i><${Icon} name=${icon}/>${!to && chat.unread > 0 && html`<em class="dot" role="img" aria-label="Nowe wiadomości na czacie"/>`}</i>${label}</button>`)}</nav>`}
-    ${menu && html`<${Sheet} onDismiss=${() => setMenu(false)} label="Menu">${MENU.filter(([p]) => p !== ACCOUNT && p !== CHAT || configured).map(([p, icon]) => html`<button type="button" class=${`menuitem ${p === page ? 'on' : ''}`} onClick=${() => go(p)}><${Icon} name=${icon}/>${p}${p === CHAT && chat.unread > 0 && html`<b class="count" aria-label=${`Nieprzeczytane: ${chat.unread}`}>${chat.unread > 99 ? '99+' : chat.unread}</b>`}</button>`)}<//>`}
+    ${bar && html`<${TabBar} page=${page} unread=${chat.unread} onGo=${go} onMenu=${() => setMenu(true)}/>`}
+    ${menu && html`<${Sheet} onDismiss=${() => setMenu(false)} label="Menu">${MENU.map(([title, items]) => html`<section class="menugroup"><h2>${title}</h2><div>${items.filter(([p]) => p !== ACCOUNT && p !== CHAT || configured).map(([p, icon, short]) => html`<button type="button" class=${`menuitem ${p === page ? 'on' : ''}`} aria-current=${p === page ? 'page' : undefined} onClick=${() => go(p)}><${Icon} name=${icon}/><span>${short || p}</span>${p === CHAT && chat.unread > 0 && html`<b class="count" aria-label=${`Nieprzeczytane: ${chat.unread}`}>${chat.unread > 99 ? '99+' : chat.unread}</b>`}</button>`)}</div></section>`)}<//>`}
     ${!ride.guided && !ride.recordingId && html`<${WhatsNew} known=${known}/>`}
     ${open === 'level' && html`<${LevelDialog} data=${data} onDismiss=${close} onSave=${v => { update(withLevel(data, v)); close(); }}/>`}${open === 'request' && html`<${FeatureRequest} bike=${bike} onDismiss=${close}/>`}${open === 'mth' && html`<${MthSheet} bike=${bike} data=${data} recording=${!!ride.recordingId} onChange=${update} onDismiss=${close}/>`}
     ${item && html`<${ServiceDetail} key=${selected} bike=${bike} item=${item} onDismiss=${() => setSelected(null)} onDone=${() => { setSelected(null); setEditor(item.task.category); }} onCorrect=${(last, every) => { saveBike(b => withInterval(withBaseline(b, selected, last), selected, every)); setSelected(null); }}/>`}

@@ -153,7 +153,7 @@ function ShareNotice() {
   return html`<${Dialog} title="Wspólna baza tras" onDismiss=${() => setLater(true)} actions=${html`<${Btn} kind="text" onClick=${() => rideBase.setOn(false)}>Wyłącz<//><${Btn} onClick=${() => rideBase.accept()}>Zostaw włączoną<//>`}>
     <p>Planer korzysta z dróg przejechanych przez ekipę, a przebieg Twoich nowych jazd dokłada do bazy.</p><p class="small muted">Ekipa nie zobaczy nicku, dat ani 200 m wokół początku i końca jazdy. Jeśli w połowie jazdy mijasz dom, ten odcinek będzie widoczny. Wcześniejsze jazdy nie są wysyłane. Zmienisz to w Ustawieniach, w części „Mapa i jazda”.</p><//>`;
 }
-const POI_TYPES = ['Podjazd', 'Błoto', 'Brodzenie', 'Awaria / naprawa', 'Punkt widokowy', 'Tankowanie', 'Odpoczynek', 'Postój'].map(t => ({ id: t, label: t }));
+const POI_TYPES = ['Podjazd', 'Błoto', 'Wąwozy', 'Awaria / naprawa', 'Punkt widokowy', 'Tankowanie', 'Odpoczynek', 'Postój'].map(t => ({ id: t, label: t }));
 function PoiDialog({ onDismiss, onSave }) {
   const [type, setType] = useState('Postój'), [title, setTitle] = useState(''), [note, setNote] = useState('');
   return html`<${Dialog} title="Dodaj punkt na trasie" onDismiss=${onDismiss} actions=${html`<${Btn} kind="text" onClick=${onDismiss}>Anuluj<//><${Btn} kind="text" onClick=${() => onSave(type, title, note)}>Zapisz punkt<//>`}><${Select} label="Typ" value=${type} options=${POI_TYPES} onChange=${setType}/><${Field} label="Tytuł" value=${title} onInput=${setTitle}/><${Field} label="Krótka notatka" value=${note} onInput=${setNote}/><//>`;
@@ -167,7 +167,7 @@ export function RouteScreen({ accent, mth, onGta, onPublish }) {
   useEffect(() => { ride.resumeView(); if (crew.state === LOADING) crew.open(); }, []);
   useEffect(() => { updateSpots(ride.fix?.pos ?? null, hidden); });
   useEffect(() => { let live = true; crew.trails(crew.places.filter(p => !hidden.has(p.type))).then(t => { if (live) { ride.crewTrails = t; changed(); } }); return () => { live = false; }; }, [crew.places, crew.tracksReady, hiddenKey]);
-  const spots = useMemo(() => rideSpots(hidden, crew.places), [spotLayers.mxtrack, spotLayers.lodge, crew.places, hiddenKey]);
+  const spots = useMemo(() => rideSpots(hidden, crew.places), [spotLayers.mxtrack, spotLayers.lodge, spotLayers.peak, crew.places, hiddenKey]);
   const idle = !ride.guided && !ride.planning && !ride.terrain && !ride.draft, picked = idle && !ride.loaded ? ride.crewTrails.find(t => t.place.id === pickedId) : null;
   useEffect(() => { if (!idle || ride.loaded) setPicked(null); }, [idle, ride.loaded?.id]);
   const pick = line => { if (!idle || drawing) return; const t = ride.crewTrails.find(t => t.line === line); if (t) { ride.unload(); setPicked(t.place.id); } else { const n = ride.nearby.find(n => n.points === line); if (n) ride.show(n.record); } };
@@ -189,7 +189,7 @@ export function RouteScreen({ accent, mth, onGta, onPublish }) {
       <div class="maptools"><${FullscreenButton}/>${full ? html`<${Compass} map=${map} onTurn=${turn}/><${MapButton} icon="add" label="Przybliż" onClick=${() => map?.zoomBy(1)}/><${MapButton} icon="remove" label="Oddal" onClick=${() => map?.zoomBy(-1)}/>` : html`<${MapTools} map=${map} onTurn=${turn}/>`}${(!full || !ride.follow) && html`<${MapButton} icon="center" label="Śledź moją pozycję" active=${ride.follow} onClick=${ride.center}/>`}${!full && html`<${ShareButton} onClick=${() => setOpen('share')}/>`}${!full && ride.recordingId && html`<${MapButton} label="Przyciemnij ekran podczas nagrywania" onClick=${() => setDark(true)}><i class="moon"/><//>`}</div>
       <div ref=${bottomRef}>${full ? html`<${FullscreenBar}/>` : html`<section class="panel half">${drawing ? html`<${DrawPanel} points=${points} onPoints=${setPoints} onDone=${() => setDrawing(false)}/>` : html`
         ${nav ? html`<${NavigationPanel} onDraw=${draw}/>` : pin ? html`<${PinPanel} pin=${pin} onDraw=${draw}/>` : attempt ? html`<${AttemptPanel} attempt=${attempt} onEnd=${() => attempt.over ? ride.stopNavigation() : setOpen('end')} onPlace=${() => { ride.stopNavigation(); openPlace(attempt.place.id); }}/>` : planning ? html`<${TerrainPanel} onDraw=${draw}/>` : ride.draft ? html`<${DraftPanel}/>` : picked ? html`<${TrailPanel} trail=${picked} onClose=${() => setPicked(null)} onDetails=${() => openPlace(picked.place.id)}/>` : html`<${RoutePanel} onDraw=${draw} onPlan=${setPlan}/>`}
-        ${ride.recordingId && html`<${RecordingStats} onRoutes=${() => setOpen('routes')}/>`}${!attempt && !planning && html`<${ActionRow} onStop=${() => setOpen('finish')} onPoi=${() => setOpen('poi')} onRoutes=${() => setOpen('routes')}/>`}
+        ${ride.recordingId && html`<${RecordingStats} onRoutes=${() => setOpen('routes')}/>`}${(!attempt || attempt.auto) && !planning && html`<${ActionRow} onStop=${() => setOpen('finish')} onPoi=${() => setOpen('poi')} onRoutes=${() => setOpen('routes')}/>`}
         ${!ride.recordingId && idle && html`<${Btn} kind="tonal" class="wide" icon="climb" onClick=${onGta}>GTA MODE • mapa ekipy<//>`}`}</section>`}</div></div>`}
     ${dark && ride.recordingId && html`<${DarkScreen} onDismiss=${() => setDark(false)}/>`}
     ${!drawing && html`<${ShareNotice}/>`}

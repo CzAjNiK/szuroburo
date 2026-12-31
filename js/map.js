@@ -3,7 +3,7 @@ import { html, useEffect, useRef, useState, useMemo, MapButton, Icon } from './u
 import { ICONS } from './icons.js';
 import { registerTiles, ask } from './tiles.js';
 import { settings, toast } from './settings.js';
-import { PLACE, laneState, OPEN, BLOCKED, poiType, faces, tintOf } from './community.js';
+import { PLACE, laneState, OPEN, BLOCKED, poiType, poiLabel, faces, tintOf } from './community.js';
 import { spotKind } from './spots.js';
 import { RouteGeometry, distanceMeters, angleDifference, clamp, handles, bend } from './geo.js';
 
@@ -52,6 +52,9 @@ function icon(g, name, x, y, size, color) {
 }
 const disc = (g, x, y, r, color) => { g.fillStyle = color; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); };
 const signArt = (name, size) => drawing(`sign:${name}:${size}`, size, size, g => icon(g, name, 0, 0, size, '#fff'));
+/** Górki są mniejsze od reszty ikon i rosną z wysokością. */
+const PEAK_SIZES = [16, 19, 23], PEAK_GAP = 44;
+const emojiArt = (text, size) => drawing(`emoji:${text}:${size}`, size + 4, size + 4, g => { g.font = `${size}px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = '#000'; g.fillText(text, size / 2 + 2, size / 2 + 3); });
 const placeArt = (type, size) => type.id === 'lodge' ? signArt(type.icon, size) : drawing(`place:${type.id}:${size}`, size, size, g => { disc(g, size / 2, size / 2, size / 2, '#fff'); disc(g, size / 2, size / 2, size / 2 * .89, type.color); icon(g, type.icon, size * .24, size * .24, size * .52, '#fff'); });
 const dotArt = (color, size) => drawing(`dot:${color}:${size}`, size + 2, size + 2, g => { disc(g, size / 2 + 1, size / 2 + 1, size / 2, '#fff'); disc(g, size / 2 + 1, size / 2 + 1, size / 2 - 2.5, color); });
 /** Trasa potwierdzona do nawigowania. */
@@ -198,8 +201,10 @@ class Controller {
     const dot = (p, a, text) => { const q = at(p); if (inside(q, 20)) { put(a, q.x, q.y); dots.push({ x: q.x, y: q.y, text }); } };
     if (c.route?.length > 1) { dot(c.route[c.route.length - 1], dotArt('#E03C3C', 18), 'Meta'); dot(c.route[0], dotArt('#2EB072', 18), 'Start'); }
     (c.via || []).forEach((s, i) => { if (s.length === 1) dot(s[0], dotArt('#1E78E6', 18), `Punkt pośredni ${i + 1}`); });
-    for (const p of c.pois || []) { const t = poiType(p.type); dot(p, t ? placeArt(t, 28) : dotArt(this.props.accent, 14), `${p.type}: ${p.title}${p.note ? ` • ${p.note}` : ''}`); }
-    const signs = []; for (const s of c.spots || []) { const q = at(s.pos); if (inside(q, 26)) { put(signArt(spotKind(s.kind).icon, 26), q.x, q.y); signs.push({ x: q.x, y: q.y, spot: s }); } }
+    for (const p of c.pois || []) { const t = poiType(p.type); dot(p, t ? placeArt(t, 28) : dotArt(this.props.accent, 14), `${poiLabel(p.type)}: ${p.title}${p.note ? ` • ${p.note}` : ''}`); }
+    // Lista górek idzie od najwyższej, więc niższa ustępuje wyższej i pokazuje się dopiero po przybliżeniu.
+    const signs = [], peaks = []; for (const s of c.spots || []) { if (s.kind !== 'peak') continue; const q = at(s.pos); if (!inside(q, 26) || peaks.some(o => Math.hypot(o.x - q.x, o.y - q.y) < PEAK_GAP)) continue; put(emojiArt(spotKind('peak').emoji, PEAK_SIZES[s.rank] || 16), q.x, q.y); peaks.push({ x: q.x, y: q.y, spot: s }); }
+    for (const s of c.spots || []) { if (s.kind === 'peak') continue; const q = at(s.pos); if (inside(q, 26)) { put(signArt(spotKind(s.kind).icon, 26), q.x, q.y); signs.push({ x: q.x, y: q.y, spot: s }); } }
     const size = 40, found = [], summits = [];
     for (const p of c.places || []) { const q = at(p.start); if (!inside(q, size)) continue; const near = found.find(f => Math.hypot(f.x - q.x, f.y - q.y) < size * .8); near ? near.members.push(p) : found.push({ x: q.x, y: q.y, members: [p] }); }
     for (const p of c.places || []) if (p.type === 'climb') { const a = at(p.start), b = at(p.end); if (Math.hypot(a.x - b.x, a.y - b.y) >= size * .7 && inside(b, 0)) { summits.push({ x: b.x, y: b.y, members: [p] }); disc(g, b.x, b.y, 9, '#fff'); disc(g, b.x, b.y, 6.5, '#E03131'); } }
@@ -216,7 +221,7 @@ class Controller {
       put(faceArt(p, 34, () => m.triggerRepaint()), q.x, q.y - 47); people.push({ x: q.x, y: q.y, id: p.id }, { x: q.x, y: q.y - 47, id: p.id });
       g.font = '700 13px -apple-system,system-ui,sans-serif'; g.textAlign = 'center'; g.textBaseline = 'top'; g.lineJoin = 'round'; g.lineWidth = 4; g.strokeStyle = '#17191C'; g.fillStyle = '#fff'; g.strokeText(p.label, q.x, q.y + 30); g.fillText(p.label, q.x, q.y + 30);
     }
-    this.hits = { places: [...found, ...summits], signs, dots, people };
+    this.hits = { places: [...found, ...summits], signs, peaks, dots, people };
     if (c.pin) { const q = at(c.pin); put(pinArt(), q.x, q.y, .5, .96); }
     if (this.position) {
       const p = this.following && this.shown ? this.shown : this.position, q = at(p), heading = this.following && this.shown ? this.shown.heading : c.heading;
@@ -229,6 +234,7 @@ class Controller {
     if (p.onPeople && best(this.hits.people)) return p.onPeople(this.hits.people.filter(h => Math.hypot(h.x - q.x, h.y - q.y) <= reach).map(h => h.id).filter((id, i, all) => all.indexOf(id) === i));
     const place = best(this.hits.places); if (place && p.onPlaces) return p.onPlaces([...place.members]);
     const sign = best(this.hits.signs); if (sign && p.onSpot) return p.onSpot(sign.spot);
+    const peak = best(this.hits.peaks); if (peak && p.onSpot && Math.hypot(peak.x - q.x, peak.y - q.y) <= 18) return p.onSpot(peak.spot);
     const dot = best(this.hits.dots); if (dot) return toast(dot.text, true);
     const geo = x => { const l = this.map.unproject(x); return { lat: l.lat, lon: l.lng }; }, here = geo([q.x, q.y]), limit = distanceMeters(here, geo([q.x + reach * .6, q.y]));
     const nearest = (list, line) => (list || []).map(l => [new RouteGeometry(line(l)).match(here)?.distance ?? Infinity, l]).filter(a => a[0] <= limit).sort((a, b) => a[0] - b[0])[0];

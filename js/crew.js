@@ -1,20 +1,23 @@
 // Stan mapy ekipy, publikowanie śladów i próby. Odpowiedniki: CrewMap.kt, Attempt.kt oraz logika TraceEditor.kt i TrackEditor.kt
-import { configured, account, api, queue, CommunityError, SIGNED_OUT, CACHE, showFaces, PLACE, placeOf, parseCrewMap, parseLanes, laneWith, trackKey, readTrack, writeTrack, photoKeyOf, instant } from './community.js';
+import { configured, account, api, queue, CommunityError, SIGNED_OUT, CACHE, showFaces, PLACE, placeOf, parseCrewMap, parseLanes, parsePeaks, laneWith, trackKey, readTrack, writeTrack, photoKeyOf, instant } from './community.js';
 import { prefs, Files, uuid } from './db.js';
 import { Tracks } from './tracks.js';
 import { distanceMeters, lineLength, RunTracker, RunPhase, angleDifference, bearingTo } from './geo.js';
-import { changed, distanceLabel, lapLabel } from './settings.js';
-import { shrinkPhoto } from './spots.js';
+import { changed, settings, distanceLabel, lapLabel } from './settings.js';
+import { shrinkPhoto, spotLayers } from './spots.js';
+import { AutoVisits } from './visits.js';
 
 export const LOADING = 'LOADING', SIGNED = 'SIGNED_OUT', NO_CREW = 'NO_CREW', READY = 'READY';
 const tracks = prefs('community_tracks'), lanePrefs = prefs('community_lanes');
-let remote = [], remoteLanes = [], crewId = null, again = false;
-const lines = new Map();
+let remote = [], remoteLanes = [], remotePeaks = new Map(), crewId = null, again = false;
+const lines = new Map(), auto = new AutoVisits(), asked = new Map();
+/** Ślad z telefonu; za pierwszym razem dopiero go wczytuje i zwraca null. */
+function lineOf(p) { const key = trackKey(p), line = lines.get(key); if (!line && Date.now() - (asked.get(key) ?? 0) > 30000) { asked.set(key, Date.now()); crew.trails([p]); } return line ?? null; }
 const local = text => new CommunityError(text, 'local');
 
 /** Miejsca ekipy: ostatni pobrany stan jest dostępny bez zasięgu, zmiany czekają w kolejce. */
 export const crew = {
-  state: LOADING, places: [], lanes: [], userId: null, /** Własny nick, podpowiadany w nazwie garażu. */ nick: '', admin: false, updatedAt: 0, busy: false, error: '',
+  state: LOADING, places: [], lanes: [], /** Kto był na górkach: id → [{userId, nick, at, pending}]. */ peaks: new Map(), userId: null, /** Własny nick, podpowiadany w nazwie garażu. */ nick: '', admin: false, updatedAt: 0, busy: false, error: '',
   /** Wyniki zapisane w telefonie, których serwer jeszcze nie ma. */
   waiting: 0,
   /** Ślad zamieniany w miejsce: {record, type}. */ editing: null, /** Miejsce, którego ślad jest poprawiany. */ fixing: null, /** Karta do otwarcia po powrocie z jazdy. */ openPlace: null,
@@ -45,7 +48,19 @@ export const crew = {
     if (!member()) return;
     await queue.addPlace({ user: crew.userId, crew: crewId, nick: crew.nick, place: { id: uuid(), type, name: name.trim(), description: description.trim(), start: at, end: at, lengthM: 0, trackPath: null } }); queued(); done?.();
   },
-  visit(p) { if (!crew.userId) return; queue.addResult({ user: crew.userId, place: p.id, type: p.type, at: Date.now() }); queued(); },
+  visit(p, at = Date.now()) { if (!crew.userId) return; queue.addResult({ user: crew.userId, place: p.id, type: p.type, at }); queued(); },
+  visitPeak(id, at = Date.now()) { if (!member()) return; queue.addPeak({ user: crew.userId, nick: crew.nick, crew: crewId, peak: id, at }); queued(); },
+  /** Zalicza to, do czego kierowca właśnie dojechał; zwraca komunikat albo ''. busy to miejsce trwającej próby, a take dostaje zaczęty przejazd. */
+  autoVisit(f, busy, take) {
+    if (!settings.autoVisits || crew.state !== READY || !crew.userId || !crewId) return '';
+    const found = auto.update(f, { user: crew.userId, places: crew.places, peaks: spotLayers.peak, busy, line: lineOf, done: crew.waitingFor, donePeak: id => (crew.peaks.get(id) || []).some(v => v.userId === crew.userId) });
+    return found.map(({ place, peak, at, ms, send, run, best }) => {
+      if (run) { take(crew.userId, place, run, best); return `Start: ${place.name}`; }
+      if (peak) { crew.visitPeak(peak.id, at); return `Zaliczone: ${peak.name}`; }
+      if (!ms) { crew.visit(place, at); return `Zaliczone: ${place.name}`; }
+      if (send) crew.submit({ userId: crew.userId, place }, at, ms); return `${place.name}: ${lapLabel(ms)}${send ? ', Twój rekord' : ''}`;
+    }).join(' • ');
+  },
   rate(p, stars, note, done) { if (!crew.userId) return; queue.addResult({ user: crew.userId, place: p.id, type: p.type, at: Date.now(), stars, note: note.trim() }); queued(); done?.(); },
   /** Zmniejsza zdjęcie i odkłada je do kolejki, więc działa też bez zasięgu. */
   async addPhoto(p, file) {
@@ -108,7 +123,7 @@ export const crew = {
     crew.saving = false; if (problem) { crew.error = problem; changed(); } else { queued(); done?.(); }
   },
   /** Wynik najpierw trafia do telefonu, dopiero potem na serwer, więc brak zasięgu go nie kasuje. */
-  submit(attempt, at, ms) { queue.addResult({ user: attempt.userId, place: attempt.place.id, type: attempt.place.type, at, ms, bike: crew.bikeName }); queued(); },
+  submit(attempt, at, ms) { if (ms) auto.best.set(`${attempt.userId}:${attempt.place.id}`, ms); queue.addResult({ user: attempt.userId, place: attempt.place.id, type: attempt.place.type, at, ms, bike: crew.bikeName }); queued(); },
   /** Linie śladów, które są już w telefonie; uszkodzony plik nie psuje pozostałych. */
   async trails(shown) {
     const out = [];
@@ -146,16 +161,17 @@ function queued() { if (crew.userId) { crew.waiting = queue.count(crew.userId); 
 function merge() {
   const user = crew.userId, known = new Set(remoteLanes.map(l => l.id)), checks = new Map(queue.checks(user).map(c => [c.lane, c]));
   crew.lanes = [...queue.lanes(user).map(p => p.lane).filter(l => !known.has(l.id)), ...remoteLanes].map(l => { const c = checks.get(l.id); return c ? laneWith(l, { userId: c.user, nick: c.nick, passable: c.passable, at: c.at }) : l; });
+  crew.peaks = new Map(remotePeaks); for (const p of queue.peaks(user)) { const l = crew.peaks.get(p.peak) || []; if (p.crew === crewId && !l.some(v => v.userId === user)) crew.peaks.set(p.peak, [...l, { userId: user, nick: p.nick, at: p.at, pending: true }]); }
   const sent = new Set(remote.map(p => p.id)), photos = new Map(queue.photos(user).map(p => [p.place, p]));
   crew.places = [...queue.places(user).filter(p => !sent.has(p.place.id)).map(p => placeOf({ ...p.place, authorId: p.user, author: p.nick, pending: true })), ...remote].map(p => { const f = photos.get(p.id); return f && !p.photo ? { ...p, photo: { id: f.photo, path: null, userId: user } } : p; });
 }
-function reset(state) { showFaces([]); remote = []; remoteLanes = []; crewId = null; Object.assign(crew, { state, places: [], lanes: [], userId: null, admin: false, updatedAt: 0 }); }
-function show(o) { showFaces(o.avatars); crewId = o.crew; remote = parseCrewMap(o); remoteLanes = parseLanes(o); Object.assign(crew, { userId: o.user, admin: !!o.admin, updatedAt: o.at || 0, nick: o.nick || '', state: READY }); merge(); changed(); }
+function reset(state) { showFaces([]); remote = []; remoteLanes = []; remotePeaks = new Map(); crewId = null; Object.assign(crew, { state, places: [], lanes: [], peaks: new Map(), userId: null, admin: false, updatedAt: 0 }); }
+function show(o) { showFaces(o.avatars); crewId = o.crew; remote = parseCrewMap(o); remoteLanes = parseLanes(o); remotePeaks = parsePeaks(o); Object.assign(crew, { userId: o.user, admin: !!o.admin, updatedAt: o.at || 0, nick: o.nick || '', state: READY }); merge(); changed(); }
 async function loadCrew() {
   const s = account.stored(); if (!s) return false;
   const c = await account.with(api.crew);
   if (!c) { await Files.remove(CACHE); reset(NO_CREW); return false; }
-  if (crewId && crewId !== c.id) { remote = []; remoteLanes = []; crew.places = []; crew.lanes = []; }
+  if (crewId && crewId !== c.id) { remote = []; remoteLanes = []; remotePeaks = new Map(); crew.places = []; crew.lanes = []; crew.peaks = new Map(); }
   crewId = c.id; Object.assign(crew, { userId: s.userId, admin: c.members.some(m => m.userId === s.userId && m.admin), nick: c.members.find(m => m.userId === s.userId)?.nick || '', state: READY });
   return true;
 }
@@ -228,10 +244,12 @@ export function parseLap(text) {
 export const LIMITS = [{ id: 'NONE', label: 'Bez limitu', ms: 0 }, { id: 'MIN15', label: '15 minut', ms: 900000 }, { id: 'MIN20', label: '20 minut', ms: 1200000 }, { id: 'ONE', label: 'Jeden przejazd', ms: 0 }];
 /** Trwająca próba na miejscu ekipy. */
 export class Attempt {
-  constructor(userId, place, route, limit, ownBest) { Object.assign(this, { userId, place, limit, ownBest, laps: [], phase: RunPhase.TO_START, notice: '', progress: 0, missed: null, over: false }); this.tracker = new RunTracker(route, place.type); this.first = 0; this.gps = 0; this.received = 0; }
+  /** started to przejazd, który zaczął się sam po wjechaniu na start; taka próba kończy się po odjechaniu od śladu. */
+  constructor(userId, place, route, limit, ownBest, started) { Object.assign(this, { userId, place, limit, ownBest, laps: [], phase: RunPhase.TO_START, notice: '', progress: 0, missed: null, over: false }); this.auto = !!started; this.tracker = started ?? new RunTracker(route, place.type); this.first = 0; this.gps = 0; this.received = 0; }
   get best() { return this.laps.length ? Math.min(...this.laps) : null; }
   get record() { return this.best !== null && (this.ownBest == null || this.best < this.ownBest); }
   runningMs() { return this.phase === RunPhase.RUNNING && this.gps > 0 ? Math.max(0, this.gps - this.tracker.startedAt + performance.now() - this.received) : 0; }
+  left(p) { return this.auto && (this.tracker.geometry.match(p)?.distance ?? Infinity) > 100; }
   /** Zwraca {event, send}, gdzie send mówi, czy wynik trzeba wysłać, albo null. */
   update(fix) {
     if (this.over) return null;

@@ -129,21 +129,23 @@ export const api = {
   /** Surowe dane mapy; w tej samej postaci trafiają do pamięci offline. */
   async crewMap(s, id) {
     const who = 'user_id,profiles(nick)', base = 'id,name,start_lat,start_lon,track_path,author_id,author:profiles!author_id(nick)';
-    const [places, routes, photos, roads, avatars] = await Promise.all([
+    const [places, routes, photos, roads, avatars, peaks] = await Promise.all([
       rows(s, `places?select=${base},type,description,end_lat,end_lon,length_m,climb_completions(${who},first_at),best_laps(${who},best_ms,achieved_at,bike),ratings(${who},stars,comment)&group_id=eq.${id}&order=created_at.desc`),
       rows(s, `shared_routes?select=${base},distance_m&group_id=eq.${id}&order=created_at.desc`),
       optional(rows(s, 'place_photos?select=place_id,user_id,path')),
       optional(rows(s, `crew_roads?select=id,name,points,length_m,author_id,author:profiles!author_id(nick),road_checks(${who},passable,checked_at)&group_id=eq.${id}&order=created_at.desc`)),
-      api.avatars(s)
+      api.avatars(s),
+      optional(rows(s, `peak_visits?select=peak,${who},first_at&group_id=eq.${id}&order=first_at`))
     ]);
     const by = new Map(photos.map(p => [p.place_id, p])); places.forEach(p => { if (by.has(p.id)) p.photo = by.get(p.id); });
-    return { places, routes, roads, avatars };
+    return { places, routes, roads, avatars, peaks };
   },
   addPlace(s, crewId, p) {
     const o = { id: p.id, group_id: crewId, name: p.name, start_lat: p.start.lat, start_lon: p.start.lon, track_path: p.trackPath ?? null }, route = p.type === 'route';
     Object.assign(o, route ? { distance_m: p.lengthM } : { type: p.type, description: p.description, end_lat: p.end.lat, end_lon: p.end.lon, length_m: p.lengthM });
     return request('POST', route ? 'rest/v1/shared_routes' : 'rest/v1/places', o, s.accessToken);
   },
+  visitPeak: (s, crewId, peak, at) => rpc(s, 'visit_peak', { crew: crewId, peak_id: peak, done_at: iso(at) }),
   visit: (s, place, type, at) => rpc(s, type === 'climb' ? 'complete_climb' : 'visit_place', { place, done_at: iso(at) }),
   submitLap: (s, place, ms, at, bike) => rpc(s, 'submit_lap', { place, lap_ms: ms, done_at: iso(at), bike_name: bike }),
   rate: (s, place, stars, note) => rpc(s, 'rate_place', { place, star_count: stars, note }),
@@ -224,12 +226,14 @@ const list = k => box.get(k, []);
 const save = (k, v) => box.set({ [k]: v });
 const drop = (k, test) => save(k, list(k).filter(x => !test(x)));
 const own = (k, user) => list(k).filter(x => x.user === user);
-const KINDS = ['places', 'results', 'lanes', 'checks', 'photos'];
+const KINDS = ['places', 'results', 'lanes', 'checks', 'photos', 'peaks'];
 const photoPath = p => `${p.crew}/${p.place}/${p.photo}.jpg`;
 let sending = Promise.resolve();
 export const queue = {
   async addPlace(p, gpx) { if (gpx) await writeTrack(p.place.id, gpx); save('places', [...list('places'), p]); },
   addResult(r) { save('results', [...list('results').filter(x => !(r.stars > 0 && x.stars > 0 && x.place === r.place && x.user === r.user)), { ms: 0, bike: '', stars: 0, note: '', id: uuid(), ...r }]); },
+  /** Zaliczenie górki: {user, nick, crew, peak, at}. */
+  addPeak: p => save('peaks', [...list('peaks').filter(x => !(x.peak === p.peak && x.user === p.user && x.crew === p.crew)), p]),
   addLane: p => save('lanes', [...list('lanes'), p]),
   addCheck: p => save('checks', [...list('checks').filter(x => !(x.lane === p.lane && x.user === p.user)), { id: uuid(), ...p }]),
   async addPhoto(p, jpeg) { await Files.put(PHOTO + p.photo, jpeg, jpeg.byteLength); save('photos', [...list('photos'), p]); },
@@ -239,7 +243,7 @@ export const queue = {
   async cancel(id) { drop('places', p => p.place.id === id); drop('results', r => r.place === id); await Files.remove(TRACK + id); for (const p of list('photos').filter(p => p.place === id)) await queue.cancelPhoto(p.photo); },
   /** Kasuje pobrane zdjęcia spoza [keep]; niewysłane zostają, bo nigdzie indziej ich nie ma. */
   async trimPhotos(keep) { const safe = new Set([...keep, ...list('photos').map(p => p.photo)]); for (const k of await Files.keys(PHOTO)) if (!safe.has(k.slice(PHOTO.length))) await Files.remove(k); },
-  places: user => own('places', user), lanes: user => own('lanes', user), checks: user => own('checks', user), photos: user => own('photos', user),
+  places: user => own('places', user), lanes: user => own('lanes', user), checks: user => own('checks', user), photos: user => own('photos', user), peaks: user => own('peaks', user),
   count: user => KINDS.reduce((n, k) => n + own(k, user).length, 0),
   waitingFor: (user, place) => own('results', user).some(r => r.place === place),
   pendingIds: () => list('places').map(p => p.place.id),
@@ -266,6 +270,11 @@ async function send() {
     catch (e) { if (!['no_place', 'wrong_type', 'not_completed', '23514'].includes(e.code)) { if (!permanent(e)) throw e; rejected ??= e.message; continue; } }
     drop('results', x => x.id === r.id);
   }
+  for (const p of queue.peaks(user)) {
+    try { await account.with(s => api.visitPeak(s, p.crew, p.peak, p.at)); }
+    catch (e) { if (!['not_member', '23514'].includes(e.code)) { if (!permanent(e)) throw e; rejected ??= `Górka: ${e.message}`; continue; } }
+    drop('peaks', x => x.peak === p.peak && x.user === p.user && x.crew === p.crew);
+  }
   for (const p of queue.lanes(user)) {
     try { await account.with(s => once(() => api.addLane(s, p.crew, p.lane))); drop('lanes', x => x.lane.id === p.lane.id); }
     catch (e) { if (!permanent(e)) throw e; rejected ??= `„${p.lane.name}”: ${e.message}`; }
@@ -291,24 +300,26 @@ async function send() {
 }
 
 /** Rodzaj miejsca na mapie. ranking to nagłówek listy na karcie, a null oznacza miejsce bez rankingu. */
-const type = (id, label, icon, color, ranking, legend) => ({ id, label, icon, color, ranking, legend, timed: id === 'track' || id === 'trial', spot: ['legal', 'mud', 'ford', 'view', 'hazard', 'garage', 'lodge'].includes(id), visitRadius: id === 'legal' ? 300 : 30 });
+const type = (id, label, icon, color, ranking, legend) => ({ id, label, icon, color, ranking, legend, timed: id === 'track' || id === 'trial', spot: ['legal', 'mud', 'ford', 'view', 'hazard', 'garage', 'lodge'].includes(id), visitRadius: id === 'legal' ? 100 : 10 });
 export const PLACE_TYPES = [
   type('climb', 'Podjazd', 'climb', '#D9480F', 'Kto wjechał', 'Kto i kiedy wjechał, bez czasów'),
   type('track', 'Próba na pętli', 'loop', '#1C6DD0', 'Najszybsi', 'Najlepsze okrążenie każdej osoby'),
   type('trial', 'Próba czasowa', 'timer', '#7B3FC4', 'Najszybsi', 'Najlepszy czas od startu do mety'),
   type('legal', 'Legalny tor', 'track', '#0A7D5A', 'Kto był', 'Tor cross/enduro, na którym wolno jeździć'),
   type('mud', 'Błoto', 'mud', '#7A4A21', 'Kto przejechał', 'Kto i kiedy tam był'),
-  type('ford', 'Brodzenie', 'waves', '#0B7F8C', 'Kto przejechał', 'Kto i kiedy tam był'),
+  type('ford', 'Wąwozy', 'ravine', '#66651C', 'Kto przejechał', 'Kto i kiedy tam był'),
   type('view', 'Punkt widokowy', 'view', '#2B8A3E', 'Kto był', 'Kto i kiedy tam był'),
-  type('hazard', 'Uwaga', 'warning', '#C92A2A', null, 'Ostrzeżenie: szlaban, dziura, zakaz'),
+  type('hazard', 'Przypał!', 'warning', '#C92A2A', null, 'Ostrzeżenie: szlaban, dziura, zakaz'),
   type('garage', 'Garaż', 'garage', '#946200', null, 'Garaż osoby z ekipy'),
   // Ten sam klucz co warstwa publicznych leśniczówek, więc legenda ukrywa je razem.
   type('lodge', 'Leśniczówka', 'cone', '#C92A2A', null, 'Leśniczówka, której brakuje na mapie'),
   type('route', 'Trasa ekipy', 'trail', '#495057', null, 'Ślad do przejechania, początek trasy')
 ];
 export const PLACE = Object.fromEntries(PLACE_TYPES.map(t => [t.id, t]));
+/** Dawne „Brodzenie” zostaje w zapisanych trasach, a pokazuje się pod nową nazwą. */
+export const poiLabel = t => t === 'Brodzenie' ? 'Wąwozy' : t;
 /** Ikona dla punktu zapisanego przy własnej trasie. */
-export const poiType = t => PLACE[{ 'Podjazd': 'climb', 'Błoto': 'mud', 'Brodzenie': 'ford', 'Punkt widokowy': 'view', 'Awaria / naprawa': 'hazard' }[t]] || null;
+export const poiType = t => PLACE[{ 'Podjazd': 'climb', 'Błoto': 'mud', 'Wąwozy': 'ford', 'Punkt widokowy': 'view', 'Awaria / naprawa': 'hazard' }[poiLabel(t)]] || null;
 
 const GONE = 'Były członek ekipy';
 const nick = o => o.profiles?.nick?.trim() || GONE;
@@ -333,6 +344,9 @@ export const parseCrewMap = o => each([...(o.places || []), ...(o.routes || []).
     photo: p.photo?.path ? { id: p.photo.path.split('/').pop().replace(/\.jpg$/, ''), path: p.photo.path, userId: p.photo.user_id || null } : null
   });
 });
+
+/** Kto z ekipy był na górce: id z OpenStreetMap → osoby od pierwszej. */
+export function parsePeaks(o) { const m = new Map(); for (const v of o.peaks || []) if (v.peak && v.user_id) m.set(v.peak, [...m.get(v.peak) || [], { userId: v.user_id, nick: nick(v), at: v.first_at }]); return m; }
 
 /** Drogi dorysowane przez ekipę. Mówią tylko o przejezdności; prawo wjazdu każdy oznacza sam u siebie. */
 export const NEW = 'Niesprawdzona', OPEN = 'Przejezdna', BLOCKED = 'Nieprzejezdna';

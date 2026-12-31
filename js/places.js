@@ -4,9 +4,10 @@ import { RouteMap, DrawLayer, Compass, roadsUrl } from './map.js';
 import { crew, READY, SIGNED, NO_CREW, LIMITS } from './crew.js';
 import { tintOf, faces, PLACE, PLACE_TYPES, laneState, NEW, OPEN, BLOCKED, starsOf, completedBy, genitive } from './community.js';
 import { distanceMeters, lineLength, extendLane } from './geo.js';
-import { distanceLabel, lapLabel, changed } from './settings.js';
+import { distanceLabel, lapLabel, changed, settings } from './settings.js';
 import { spotKind } from './spots.js';
 import { ride } from './ride.js';
+import { PEAK_RADIUS, VISIT_ACCURACY } from './visits.js';
 import { LimitDialog, ResultDialog } from './trace.js';
 
 export const dayText = at => { const d = new Date(at); return Number.isNaN(+d) ? '' : `${String(d.getDate()).padStart(2, '0')}.${String(d.getMonth() + 1).padStart(2, '0')}.${d.getFullYear()}`; };
@@ -38,20 +39,20 @@ function EditDialog({ place, onDismiss }) {
 }
 export function PlaceSheet({ place, fix, track, onDismiss, onGuide, onTrack, onShow, onAttempt }) {
   const [open, setOpen] = useState(null), [fixing, setFixing] = useState(null), type = PLACE[place.type], done = completedBy(place, crew.userId), stars = starsOf(place), away = fix ? distanceMeters(fix.pos, place.start) : null;
-  const rank = crew.canChange(place) && !place.pending ? setFixing : null, near = fix && fix.accuracy <= 30 && away <= type.visitRadius, comments = place.ratings.filter(r => r.comment.trim()), lap = fixing && place.laps.find(l => l.userId === fixing), nick = lap?.nick ?? place.visits.find(v => v.userId === fixing)?.nick, route = place.type === 'route', close = () => setOpen(null);
+  const rank = crew.canChange(place) && !place.pending ? setFixing : null, near = fix && fix.accuracy <= VISIT_ACCURACY && away <= type.visitRadius, comments = place.ratings.filter(r => r.comment.trim()), lap = fixing && place.laps.find(l => l.userId === fixing), nick = lap?.nick ?? place.visits.find(v => v.userId === fixing)?.nick, route = place.type === 'route', close = () => setOpen(null);
   return html`<${Sheet} onDismiss=${onDismiss} label=${place.name}>
     <div class="row"><${PlaceBadge} type=${place.type} size=${48}/><div class="grow"><b class="big">${place.name}</b><div class="muted">${[type.label, place.lengthM > 0 && distanceLabel(place.lengthM), away !== null && `${distanceLabel(away)} stąd`].filter(Boolean).join(' • ')}</div></div></div>
     ${stars !== null && html`<div class="row"><${Icon} name="star" size=${20} color=${COLORS.soon}/><b>${starsLabel(stars)} (oceny: ${place.ratings.length})</b></div>`}
     ${place.pending ? html`<p class="soon">Miejsce czeka na wysłanie. Ekipa zobaczy je, gdy telefon złapie zasięg.</p>` : crew.waitingFor(place) && html`<p class="soon">Twój wynik lub ocena czeka na wysłanie.</p>`}
     ${place.description && html`<p class="pre">${place.description}</p>`}${track && html`<${TrackInfo} spot=${track}/>`}${!route && html`<${PhotoSection} place=${place}/>`}
-    ${(place.type === 'climb' || type.timed) && html`<${Btn} class="wide" icon=${type.timed ? 'timer' : 'flag'} disabled=${crew.fetching} onClick=${() => type.timed ? setOpen('limits') : onAttempt(LIMITS[3])}>${place.type === 'track' ? 'Rozpocznij trening' : type.timed ? 'Jedź na czas' : done ? 'Podjedź jeszcze raz' : 'Zalicz podjazd'}<//>`}
+    ${(place.type === 'climb' || type.timed) && html`<${Btn} class="wide" icon=${type.timed ? 'timer' : 'flag'} disabled=${crew.fetching} onClick=${() => type.timed ? setOpen('limits') : onAttempt(LIMITS[3])}>${place.type === 'track' ? 'Rozpocznij trening' : type.timed ? 'Jedź na czas' : done ? 'Podjedź jeszcze raz' : 'Jedź spróbować'}<//>${settings.autoVisits && type.timed && html`<p class="small muted">Czas rusza też sam, gdy przy otwartej mapie przejedziesz linię startu we właściwym kierunku.</p>`}`}
     <${GuideButtons} onGuide=${onGuide} at=${place.start} name=${place.name}/>
     ${place.trackPath && html`<${Btn} kind="outline" class="wide" icon="route" disabled=${crew.fetching} onClick=${onShow}>Pokaż na mapie<//><${Btn} kind="tonal" class="wide" icon="trail" disabled=${crew.fetching} onClick=${onTrack}>Jedź śladem<//>`}
     ${crew.fetching && html`<${Progress}/>`}${crew.error && html`<p class="late">${crew.error}</p>`}
     ${type.ranking && html`<hr/><b class="title">${type.ranking}</b>
       ${type.timed ? place.laps.map((l, i) => html`<${RankRow} n=${i + 1} nick=${l.nick} detail=${[dayText(l.at), l.bike].filter(Boolean).join(' • ')} value=${lapLabel(l.ms)} own=${l.userId === crew.userId} onFix=${rank && (() => rank(l.userId))}/>`) : place.visits.map((v, i) => html`<${RankRow} n=${i + 1} nick=${v.nick} value=${dayText(v.at)} own=${v.userId === crew.userId} onFix=${rank && (() => rank(v.userId))}/>`)}
       ${!place.laps.length && !place.visits.length && html`<p class="muted">${type.timed ? 'Nikt nie ma jeszcze czasu.' : place.type === 'climb' ? 'Nikt jeszcze nie wjechał.' : 'Nikogo jeszcze tu nie było.'}</p>`}
-      ${type.spot && !done && html`<${Btn} class="wide" icon="flag" disabled=${!near || crew.waitingFor(place)} onClick=${() => crew.visit(place)}>Zalicz miejsce<//>${!near && html`<p class="small muted">Zaliczysz, gdy GPS pokaże Cię do ${type.visitRadius} m od punktu.</p>`}`}`}
+      ${type.spot && !done && html`<${Btn} class="wide" icon="flag" disabled=${!near || crew.waitingFor(place)} onClick=${() => crew.visit(place)}>Zalicz miejsce<//>${!near && html`<p class="small muted">${settings.autoVisits ? 'Zaliczy się samo, gdy dojedziesz do' : 'Zaliczysz, gdy GPS pokaże Cię do'} ${type.visitRadius} m od punktu.</p>`}`}`}
     ${done && !place.pending && html`<${RatingForm} key=${place.id} place=${place}/>`}
     ${comments.length > 0 && html`<hr/><b class="title">Komentarze</b>${comments.map(r => html`<div><b>${r.nick} • ★ ${r.stars}</b><p class="muted">${r.comment}</p></div>`)}`}
     <${Author} of=${place}/>
@@ -73,10 +74,17 @@ export function SpotDialog({ at, initial, name: firstName = '', note: firstNote 
     <p class="small muted">${type === 'garage' ? 'Położenie garażu zobaczy cała ekipa. Możesz wskazać punkt w pobliżu zamiast dokładnego adresu.' : PLACE[type].legend}</p>
     <${Field} label="Nazwa" value=${name} onInput=${setName} max=${60}/><${Field} label="Opis (opcjonalnie)" value=${note} onInput=${setNote} max=${500} multi/>${problem && html`<p class="late">${problem}</p>`}<//>`;
 }
-export const SpotIcon = ({ kind, size }) => html`<${Icon} name=${spotKind(kind).icon} size=${size}/>`;
-/** Karta leśniczówki albo toru; onAdd przenosi tor na mapę ekipy. */
+export const SpotIcon = ({ kind, size }) => spotKind(kind).emoji ? html`<span aria-hidden="true" style=${{ fontSize: `${size * .8}px`, lineHeight: 1 }}>${spotKind(kind).emoji}</span>` : html`<${Icon} name=${spotKind(kind).icon} size=${size}/>`;
+function PeakVisits({ spot }) {
+  useApp(); const list = crew.peaks.get(spot.id) || [], fix = ride.fix, mine = list.find(v => v.userId === crew.userId), near = fix && fix.accuracy <= VISIT_ACCURACY && distanceMeters(fix.pos, spot.pos) <= PEAK_RADIUS;
+  if (crew.state !== READY) return html`<p class="small muted">Dołącz do ekipy w „Konto ekipy”, aby zobaczyć, kto tu był.</p>`;
+  return html`<hr/><b class="title">Kto był</b>${list.map((v, i) => html`<${RankRow} key=${v.userId} n=${i + 1} nick=${v.nick} detail=${v.pending ? 'Czeka na wysłanie' : ''} value=${dayText(v.at)} own=${v.userId === crew.userId}/>`)}${!list.length && html`<p class="muted">Nikogo z ekipy jeszcze tu nie było.</p>`}
+    ${!mine && html`<${Btn} class="wide" icon="flag" disabled=${!near} onClick=${() => crew.visitPeak(spot.id)}>Zalicz górkę<//><p class="small muted">${near ? 'Ekipa zobaczy Twój nick i datę.' : settings.autoVisits ? `Zaliczy się sama, gdy dojedziesz do ${PEAK_RADIUS} m od szczytu.` : `Zaliczysz, gdy GPS pokaże Cię do ${PEAK_RADIUS} m od szczytu.`}</p>`}`;
+}
+/** Karta leśniczówki, toru albo górki; onAdd przenosi tor na mapę ekipy. */
 export const SpotSheet = ({ spot, onDismiss, onGuide, onAdd }) => html`<${Sheet} onDismiss=${onDismiss} label=${spot.name}><div class="row"><${SpotIcon} kind=${spot.kind} size=${36}/><div><b class="big">${spot.name}</b>${ride.fix && html`<div class="muted">${distanceLabel(distanceMeters(ride.fix.pos, spot.pos))} stąd</div>`}</div></div>
   ${spot.kind === 'mxtrack' ? html`<${TrackInfo} spot=${spot}/>${!ride.guided && html`<${GuideButtons} onGuide=${onGuide} at=${spot.pos} name=${spot.name}/>`}${onAdd && html`<${Btn} kind="outline" class="wide" icon="add_location" onClick=${onAdd}>Dodaj na mapę ekipy<//>`}`
+    : spot.kind === 'peak' ? html`${spot.details.map(d => html`<p>${d}</p>`)}<p class="small muted">Punkt z OpenStreetMap, położenie może być przybliżone. Mapa nie mówi, czy wolno tam wjechać, więc sprawdź zakazy na miejscu.</p>${!ride.guided && html`<${GuideButtons} onGuide=${onGuide} at=${spot.pos} name=${spot.name}/>`}<${PeakVisits} spot=${spot}/>`
     : spot.crew ? spot.details.map(d => html`<p>${d}</p>`) : html`<p class="small muted">Punkt z publicznego rejestru lub OpenStreetMap. Położenie może być przybliżone, a leśniczówka już nieczynna.</p>`}<//>`;
 /** Dane toru z OpenStreetMap: opis, położenie, strona i telefon. */
 export const TrackInfo = ({ spot }) => html`${spot.details.map(d => html`<p>${d}</p>`)}<p class="muted">Położenie: ${spot.pos.lat.toFixed(5)}, ${spot.pos.lon.toFixed(5)}</p>

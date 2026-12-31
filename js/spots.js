@@ -6,7 +6,8 @@ import { changed } from './settings.js';
 /** Warstwy niezależne od miejsc ekipy; id to klucz ukrycia w legendzie. */
 export const SPOT_KINDS = [
   { id: 'mxtrack', label: 'Tory cross/enduro', legend: 'Do 60 km, z OpenStreetMap', icon: 'mx_track', placeType: 'legal' },
-  { id: 'lodge', label: 'Leśniczówki', legend: 'Do 60 km, z publicznych rejestrów', icon: 'cone', placeType: 'lodge' }
+  { id: 'lodge', label: 'Leśniczówki', legend: 'Do 60 km, z publicznych rejestrów', icon: 'cone', placeType: 'lodge' },
+  { id: 'peak', label: 'Górki i szczyty', legend: 'Wzniesienia do 60 km, z OpenStreetMap', emoji: '😏' }
 ];
 export const spotKind = id => SPOT_KINDS.find(k => k.id === id);
 
@@ -22,7 +23,7 @@ const near = (list, p) => list.filter(s => distanceMeters(s.pos, p) <= RADIUS);
 const fileOf = kind => 'spots:' + kind;
 
 /** Punkty wokół kierowcy: najpierw z pamięci telefonu, potem odświeżone. Ukryta warstwa nie używa internetu. */
-export const spotLayers = { mxtrack: [], lodge: [] };
+export const spotLayers = { mxtrack: [], lodge: [], peak: [] };
 const seen = {};
 export function updateSpots(around, hidden) {
   if (!around) return;
@@ -40,6 +41,7 @@ export function updateSpots(around, hidden) {
 async function load(kind, p) {
   let spots, age = MAX_AGE;
   if (kind === 'mxtrack') { spots = await tracks(p); if (!spots) return null; }
+  else if (kind === 'peak') { spots = await peaks(p); if (!spots) return null; }
   else {
     const [official, community] = await Promise.all([register(p).catch(() => null), lodges(p)]);
     if (!official && !community) return null;
@@ -86,11 +88,14 @@ async function lodges(p) {
   return found?.filter(([t]) => /le[sś]nicz|(^|\s)le[sś]nictwo/i.test((t.name || '').trim())).map(([t, pos]) => spot('lodge', lodgeName(t.name.trim()), pos)) ?? null;
 }
 const lodgeName = name => !name.trim() ? 'Leśniczówka' : /le[sś]ni/i.test(name) ? name : `Leśniczówka ${name}`;
-async function overpass(what) {
+/** Serwer odrzuca kilka zapytań naraz z jednego telefonu, więc warstwy czekają na siebie. */
+let turn = Promise.resolve();
+const overpass = what => turn = turn.then(() => query(what));
+async function query(what) {
   for (const server of OVERPASS) try {
     const o = JSON.parse(await fetchText(server, `[out:json][timeout:30];${what}out center tags;`));
     if (!o.elements || (o.remark || '').includes('error')) throw new Error('Serwer zajęty');
-    return o.elements.flatMap(e => { const at = e.center || e; return at.lat == null ? [] : [[e.tags || {}, { lat: at.lat, lon: at.lon }]]; });
+    return o.elements.flatMap(e => { const at = e.center || e; return at.lat == null ? [] : [[e.tags || {}, { lat: at.lat, lon: at.lon }, e.type[0] + e.id]]; });
   } catch { }
   return null;
 }
@@ -102,6 +107,12 @@ async function tracks(p) {
   // Kawałki jednego toru są w mapie osobnymi liniami.
   const groups = []; for (const t of pieces) { const g = groups.find(g => distanceMeters(g[0][1], t[1]) <= SAME_TRACK); g ? g.push(t) : groups.push([t]); }
   return groups.map(g => trackSpot(g.map(x => x[0]), g[0][1]));
+}
+/** Od najwyższej. rank: 2 to najwyższe 10% okolicy, 1 reszta wyższej połowy, 0 małe i bez podanej wysokości. */
+async function peaks(p) {
+  const found = await overpass(`nwr["natural"~"^(peak|hill)$"]${around(p)};`); if (!found) return null;
+  const list = found.map(([t, pos, id]) => { const m = parseFloat((t.ele || '').replace(',', '.')); return { t, pos, id, ele: Number.isFinite(m) ? m : null }; }).filter(x => distanceMeters(x.pos, p) <= RADIUS).sort((a, b) => (b.ele ?? -Infinity) - (a.ele ?? -Infinity) || 0), known = list.filter(x => x.ele != null).length;
+  return list.map(({ t, pos, id, ele }, i) => ({ ...spot('peak', (t.name?.trim() || 'Górka').slice(0, 60), pos, ele == null ? [] : [`Wysokość: ${Math.round(ele)} m n.p.m.`]), id, rank: ele == null || i >= known / 2 ? 0 : i < known / 10 ? 2 : 1 }));
 }
 const GROUND = { sand: 'piasek', dirt: 'ziemia', ground: 'ziemia', earth: 'ziemia', grass: 'trawa', gravel: 'żwir', fine_gravel: 'żwir', mud: 'błoto' };
 function trackSpot(tags, pos) {

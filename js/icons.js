@@ -54,5 +54,5 @@ export const ICONS = {
   upload: '<path d="M9,16h6v-6h4l-7,-7l-7,7h4V16zM5,18h14v2H5V18z"/>',
   view: '<path d="M12,4.5C7,4.5 2.73,7.61 1,12c1.73,4.39 6,7.5 11,7.5s9.27,-3.11 11,-7.5c-1.73,-4.39 -6,-7.5 -11,-7.5zM12,17c-2.76,0 -5,-2.24 -5,-5s2.24,-5 5,-5 5,2.24 5,5 -2.24,5 -5,5zM12,9c-1.66,0 -3,1.34 -3,3s1.34,3 3,3 3,-1.34 3,-3 -1.34,-3 -3,-3z"/>',
   warning: '<path d="M1,21h22L12,2 1,21zM13,18h-2v-2h2v2zM13,14h-2v-4h2v4z"/>',
-  waves: '<path d="M2.5,7c2.4,-2.4 4,-2.4 6.3,0s4,2.4 6.3,0s4,-2.4 6.3,0" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/><path d="M2.5,12.5c2.4,-2.4 4,-2.4 6.3,0s4,2.4 6.3,0s4,-2.4 6.3,0" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/><path d="M2.5,18c2.4,-2.4 4,-2.4 6.3,0s4,2.4 6.3,0s4,-2.4 6.3,0" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>'
+  ravine: '<path d="M1,4H7L11,20H1z"/><path d="M23,4H17L13,20H23z"/>'
 };

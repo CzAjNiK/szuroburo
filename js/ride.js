@@ -4,10 +4,10 @@ import { Tracks, RideClock } from './tracks.js';
 import { ask } from './tiles.js';
 import { rideBase, riddenLines, isRidden, closeMemory, correctConfirmed, MEMORY, LIVE, CONFIRMED } from './rides.js';
 import { simplify } from './router.js';
-import { changed, toast, settings, OFF, VIBRATION_LEVELS, distanceLabel, durationLabel } from './settings.js';
+import { changed, toast, settings, OFF, VIBRATION_LEVELS, distanceLabel, durationLabel, lapLabel } from './settings.js';
 import { distanceMeters, lineLength, RouteGeometry, RouteNavigator, NavPhase, shouldReverse, MAX_VIA, insertStop, addStroke, remainingVia, viaText, parseVia, everyMeters, LaneWatch, slackMeters, mergeStroke, farthest, cleanStroke, unhook, straighten, riddenPieces } from './geo.js';
 import { lanePaths, PLACE } from './community.js';
-import { Attempt, crew, READY } from './crew.js';
+import { Attempt, LIMITS, crew, READY } from './crew.js';
 import { engineRuns } from './garage.js';
 import { signal, onPosition, useGps, useCompass, askGps, askMotion, gps, motion, keepAwake, VibrationMeter } from './sensors.js';
 import { shareFile } from './ui.js';
@@ -374,14 +374,21 @@ function finishMemory() {
   if (!memoryPoint || closing) return;
   closing = setTimeout(() => { closing = 0; if (wanted()) return; memoryPoint = null; writing = writing.then(async () => { const id = memory; memory = null; if (id) { const learned = await learnFrom(id); const fresh = await closeMemory(id); if (ride.sharing && fresh.length) Promise.all(fresh.map(ride.closedMeters)).then(a => warnShared(a.reduce((x, y) => x + (y ?? 0), 0))); ownKey = ''; if (learned) await ride.refresh(); else await updateNearby(); rideBase.sync(true); } }).catch(console.warn); }, 20000);
 }
+/** Przejazd zaczęty samym wjechaniem na start włącza panel próby, o ile nie trwa nawigacja ani planowanie. */
+function takeRun(userId, place, run, best) {
+  if (ride.guided || ride.planning || ride.planTarget || ride.drawing || ride.snapping || ride.draft) return;
+  ride.attempt = new Attempt(userId, place, null, LIMITS[0], best, run); ride.follow = true; ride.centerRequest++; sync();
+}
 function onFix(f) {
   const first = !ride.fix; ride.fix = f; record(f); remember(f);
   for (const lane of watch.update(ride.lanes, f)) if (ride.onLane(lane)) { toast(`Droga „${lane.name}” potwierdzona jako przejezdna`, true); signal(LONG); }
+  const visited = crew.autoVisit(f, ride.attempt?.place.id, takeRun); if (visited) { toast(visited, true); signal([0, 200, 120, 200]); }
   moving = f.bearing != null && f.speed >= (moving ? MOVING * .6 : MOVING); if (moving) { ride.heading = f.bearing; if (ride.guided) { paceTime++; pace = pace ? pace + (f.speed - pace) / Math.min(300, paceTime) : f.speed; } }
   if (first && ride.follow) ride.centerRequest++;
   if (ride.pin && !ride.pinReached && distanceMeters(f.pos, ride.pin.pos) <= PIN_RADIUS) { ride.pinReached = true; signal([0, 180, 120, 180]); }
   const a = ride.attempt, r = a?.update(f);
   if (r) { signal(r.event.type === 'finished' ? [0, 200, 120, 200, 120, 400] : r.event.type === 'rejected' ? ALARM : LONG, r.event.type !== 'rejected'); if (r.send && r.event.type === 'finished') ride.onResult(a, r.event.at, r.event.ms); }
+  if (a?.left(f.pos)) { ride.attempt = null; if (a.laps.length) toast(`${a.place.name}: przejazdy ${a.laps.length}, najlepszy ${lapLabel(a.best)}`, true); sync(); }
   updateNearby(); changed();
   const session = ride.nav; if (!session) return;
   const before = ride.navStatus?.phase, status = session.navigator.update(f.pos, f.accuracy, f.speed >= MOVING ? ride.heading : null, slackNow(session.navigator)); ride.navStatus = status;

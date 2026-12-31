@@ -32,6 +32,7 @@ export const MapLayerSwitches = () => html`<${Switch} label="Nazwy miejscowości
 function RideMemory() {
   const [ask, setAsk] = useState(''), km = ride.memoryKm, close = () => setAsk(''), done = () => { close(); changed(); };
   return html`<${Switch} label="Zapamiętuj drogi z nawigacji" detail="Także bez „Nagrywaj”. Zapisuje tylko nowe odcinki; nie trafiają na listę tras i nie liczą motogodzin." on=${settings.autoRoads} onChange=${v => { settings.autoRoads = v; }}/>
+    <${Switch} label="Zaliczaj miejsca same" detail="Po dojechaniu do miejsca lub górki, a na próbach i pętlach czas rusza sam na starcie. Podjazdy włączasz ręcznie. Ekipa widzi Twój nick, datę i najlepszy czas. Działa przy otwartej aplikacji: na mapie, w nawigacji i podczas nagrywania." on=${settings.autoVisits} onChange=${v => { settings.autoVisits = v; }}/>
     ${km > 0 && html`<div class="row"><small class="muted grow">Zapamiętane: ${kmLabel(km)}</small><${Btn} kind="text" onClick=${() => setAsk('memory')}>Usuń<//></div>`}
     ${configured && html`<${Switch} label="Wspólna baza tras" detail="Planer korzysta z dróg przejechanych przez ekipę, a Twoje dokłada do bazy bez nicku, dat i godzin." on=${rideBase.on} onChange=${v => v ? setAsk('share') : rideBase.setOn(false)}/>
       <div class="row"><small class="muted grow" style=${rideBase.error && { color: COLORS.late }}>${rideBase.busy ? 'Aktualizuję bazę…' : rideBase.error || (rideBase.on ? `Odcinków w bazie: ${rideBase.count}` : '')}</small><${Btn} kind="text" disabled=${rideBase.busy} onClick=${() => setAsk('forget')}>Usuń moje z bazy<//></div>`}
@@ -73,7 +74,7 @@ export function GtaScreen({ accent, onBack, onRide, onAccount }) {
   const [map, setMap] = useState(null), [view, setView] = useState({ follow: false, center: 0, focus: [], fit: 0 }), [spot, setSpot] = useState(null), [adding, setAdding] = useState(null), [preview, setPreview] = useState(null), [panel, bottom] = useHeight(), placed = useRef(false);
   const people = crewMarks(useCrewPeople()), [together, setNear] = useState(null);
   const hidden = hiddenKinds(), hiddenKey = [...hidden].sort().join(), here = ride.fix?.pos ?? null;
-  const shown = useMemo(() => crew.places.filter(p => !hidden.has(p.type)), [crew.places, hiddenKey]), spots = useMemo(() => publicSpots(hidden, shown), [spotLayers.mxtrack, spotLayers.lodge, shown, hiddenKey]);
+  const shown = useMemo(() => crew.places.filter(p => !hidden.has(p.type)), [crew.places, hiddenKey]), spots = useMemo(() => publicSpots(hidden, shown), [spotLayers.mxtrack, spotLayers.lodge, spotLayers.peak, shown, hiddenKey]);
   useEffect(() => { crew.open(); if (crew.openPlace) { setOpen(crew.openPlace); crew.openPlace = null; } }, []);
   useEffect(() => { updateSpots(here, hidden); });
   const show = points => setView(v => ({ ...v, follow: false, focus: points, fit: v.fit + 1 })), dismiss = () => setSheet(null);

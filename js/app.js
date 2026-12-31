@@ -54,8 +54,8 @@ function FeatureRequest({ bike, onDismiss }) {
 }
 function ManualScreen({ bike }) {
   const [query, setQuery] = useState(() => [bike.brand, bike.name, bike.year, bike.engineCycle, bike.category, 'service', 'manual', 'pdf'].filter(Boolean).join(' ')), search = q => openLink('https://www.google.com/search?q=' + encodeURIComponent(q));
-  return html`<${SectionHeader} title="Wyszukaj service-manual" subtitle=${`Dopasowane do ${bike.brand} ${bike.name}`}/><${Field} label="Zapytanie (możesz dopisać rok)" value=${query} onInput=${setQuery} multi rows=${2}/><${Btn} class="wide" onClick=${() => search(query)}>Szukaj service manual PDF<//>
-    <${Btn} kind="outline" class="wide" onClick=${() => search(`${query.replace(/\s+service\s+manual\s+pdf$/i, '')} owner's manual parts catalog`)}>Owner's manual / parts catalog<//><${Btn} kind="text" class="wide" onClick=${() => navigator.clipboard.writeText(query).then(() => toast('Skopiowano zapytanie'), () => toast('Nie udało się skopiować'))}>Kopiuj zapytanie<//>`;
+  return html`<${SectionHeader} title="Technikalia serwisowe" subtitle=${`Dopasowane do ${bike.brand} ${bike.name}`}/><${Field} label="Zapytanie (możesz dopisać rok)" value=${query} onInput=${setQuery} multi rows=${2}/><${Btn} class="wide" onClick=${() => search(query)}>Szukaj instrukcji serwisowej (PDF)<//>
+    <${Btn} kind="outline" class="wide" onClick=${() => search(`${query.replace(/\s+service\s+manual\s+pdf$/i, '')} owner's manual parts catalog`)}>Szukaj instrukcji obsługi i katalogu części<//><${Btn} kind="text" class="wide" onClick=${() => navigator.clipboard.writeText(query).then(() => toast('Skopiowano zapytanie'), () => toast('Nie udało się skopiować'))}>Kopiuj zapytanie<//>`;
 }
 function Home({ data, bike, plan, finished, go, onService, onMth, onEdit, onAdd, onDelete }) {
   const next = plan.find(i => i.state !== UNKNOWN), crank = plan.find(i => i.task.category === 'Korba'), track = ride.saved[0], note = [...data.notes].sort((a, b) => b.id - a.id)[0], date = s => +(parseServiceDate(s.date) || 0);

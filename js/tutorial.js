@@ -30,7 +30,7 @@ const CHAPTERS = [
   ]],
   ['Notatki i instrukcje', 'notes', 'Notatki', 'Otwórz notatki', [
     ['Notatki', 'Ustawienia zawieszenia, numery części, lista rzeczy do zrobienia. Notatkę przypiszesz do motocykla.'],
-    ['Instrukcje serwisowe', '„Wyszukaj service-manual” w menu szuka w internecie instrukcji i katalogu części do Twojego modelu.']
+    ['Instrukcje serwisowe', '„Instrukcje” w menu szukają w internecie instrukcji i katalogu części do Twojego modelu.']
   ]],
   ['Nagrywanie trasy', 'record', 'Rejestruj trasę', 'Otwórz trasę', [
     ['Start i koniec', '„Nagrywaj” zaczyna ślad, „Pauza” go wstrzymuje, a „Stop” pyta o nazwę i zapis. Przypadkowe „Stop” niczego nie kasuje.'],

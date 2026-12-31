@@ -1,7 +1,7 @@
-// Pozycja na mapie ekipy: wysyłana tylko po włączeniu i tylko do wybranej godziny. Odpowiednik: Share.kt
-import { html, useState, useEffect, useApp, Btn, Sheet, Radio, MapButton } from './ui.js';
+// Pozycja na mapie ekipy: wysyłana po włączeniu albo po wejściu w GTA MODE, gdy osoba przyjęła ostrzeżenie, i tylko do wybranej godziny. Odpowiednik: Share.kt
+import { html, useState, useEffect, useApp, Btn, Sheet, Radio, Switch, Dialog, MapButton } from './ui.js';
 import { changed, toast, distanceLabel } from './settings.js';
-import { configured, account, api, sharing, bikes, bikeLabel, SIGNED_OUT } from './community.js';
+import { configured, account, api, sharing, autoSharing, bikes, bikeLabel, SIGNED_OUT } from './community.js';
 import { distanceMeters } from './geo.js';
 import { brandAccent } from './garage.js';
 import { ride } from './ride.js';
@@ -9,6 +9,7 @@ import { crew, READY } from './crew.js';
 import { gps, askGps, isIos } from './sensors.js';
 import { Face, GuideButtons } from './places.js';
 
+const AUTO_HOURS = 3, PAUSE = 12 * 3600000;
 const HOUR = 3600000, MAX = 8 * HOUR, EVERY = 20000, IDLE = 120000, MOVED = 25;
 const two = n => String(n).padStart(2, '0'), clock = at => { const d = new Date(at); return `${two(d.getHours())}:${two(d.getMinutes())}`; };
 /** Czy wysłać pozycję: w ruchu co 20 s, na postoju co 2 minuty. last to {time, pos, at} ostatniej wysłanej. */
@@ -18,6 +19,13 @@ export function due(last, fix, now) {
 }
 export function ageText(ms) { const m = Math.floor(ms / 60000); return m < 1 ? 'teraz' : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`; }
 const seen = p => { const a = ageText(Date.now() - p.at); return a === 'teraz' ? 'przed chwilą' : a + ' temu'; };
+
+/** Co zrobić po wejściu w GTA MODE: 'ask' pokazuje ostrzeżenie, 'start' włącza, '' nic nie robi. */
+export const autoStep = (saved, user, now) => !user ? '' : saved?.user !== user ? 'ask' : saved.on && now >= (saved.pause ?? 0) ? 'start' : '';
+const auto = {
+  get on() { const s = autoSharing.get(); return !!s && s.user === account.stored()?.userId && s.on; },
+  set(on, pause = 0) { const user = account.stored()?.userId; if (user) { autoSharing.set({ user, on, pause }); changed(); } }
+};
 
 let heading = null, last = null, tried = 0, flying = null, erasing = 0, endedAt = 0, others = [], owner = '', watchers = 0, asked = 0, asking = false;
 /** {user, until, ride, stop}: ride kończy razem z jazdą, stop czeka na usunięcie z serwera. */
@@ -35,6 +43,8 @@ export const share = {
     const user = account.stored()?.userId; if (!user || !hours && !riding()) return;
     askGps(); sharing.set({ user, until: Date.now() + (hours ? hours * HOUR : MAX), ride: !hours }); last = null; tried = endedAt = 0; share.error = ''; ride.sync(); pulse();
   },
+  /** Zakończone ręcznie nie wraca samo przez 12 godzin. */
+  end() { if (auto.on) auto.set(true, Date.now() + PAUSE); return share.stop(); },
   async stop(text = 'Ekipa już Cię nie widzi') {
     const s = state(); if (!s) return; sharing.set({ ...s, stop: true }); last = null; share.error = ''; ride.sync(); changed();
     toast(await erase() ? text : `Brak zasięgu. Pozycja zniknie po jego odzyskaniu, najpóźniej o ${clock(s.until)}.`, true);
@@ -90,17 +100,26 @@ addEventListener('visibilitychange', () => { if (!document.hidden) { asked = 0; 
 export const crewMarks = list => list.map(p => { const age = Date.now() - p.at, b = bikes.get(p.id); return { color: b ? brandAccent(b.brand).primary : '#868E96', heading: p.heading, id: p.id, nick: p.nick, pos: p.pos, old: age > 600000, label: `${p.nick} • ${ageText(age)}` }; });
 export function useCrewPeople() { useEffect(() => share.watch(), []); return share.people; }
 /** Stale widoczny znak, że ekipa widzi pozycję. */
-export function SharePill() { useApp(); return share.on && html`<div class="pill sharing" role="status"><i class=${`dot ${last && !share.error ? 'good' : 'soon'}`}/><span>${share.text}</span><button type="button" onClick=${() => share.stop()}>Zakończ</button></div>`; }
+export function SharePill() { useApp(); return share.on && html`<div class="pill sharing" role="status"><i class=${`dot ${last && !share.error ? 'good' : 'soon'}`}/><span>${share.text}</span><button type="button" onClick=${() => share.end()}>Zakończ</button></div>`; }
 export const ShareButton = ({ onClick }) => configured && html`<${MapButton} icon="person" label=${share.on ? 'Udostępniasz pozycję ekipie' : 'Pokaż mnie ekipie'} active=${share.on} onClick=${onClick}/>`;
+
+/** Po wejściu w GTA MODE: za pierwszym razem ostrzeżenie, a po jego przyjęciu samo włączenie. Przed odpowiedzią nic nie jest wysyłane. */
+export function AutoShare() {
+  const [ask, setAsk] = useState(false), ready = crew.state === READY;
+  const begin = () => { share.start(AUTO_HOURS); toast(`Udostępniasz pozycję ekipie do ${clock(share.until)}`, true); };
+  useEffect(() => { if (!configured || !ready || sharing.get()) return; const step = autoStep(autoSharing.get(), account.stored()?.userId, Date.now()); if (step === 'ask') setAsk(true); else if (step === 'start') begin(); }, [ready]);
+  return ask && html`<${Dialog} title="Ekipa zobaczy, gdzie jesteś" onDismiss=${() => setAsk(false)} actions=${html`<${Btn} kind="text" onClick=${() => { setAsk(false); auto.set(false); }}>Nie udostępniaj<//><${Btn} onClick=${() => { setAsk(false); auto.set(true); if (!share.on) begin(); }}>Udostępniaj<//>`}><p>Po każdym wejściu w GTA MODE Twoja pozycja będzie widoczna na mapie dla całej ekipy przez 3 godziny, także pod domem. Serwer trzyma tylko ostatnie miejsce, bez przebytej drogi.</p><p>W każdej chwili przerwiesz to przyciskiem „Zakończ” na mapie, a na stałe wyłączysz pod ikoną osoby.</p>${isIos && html`<p class="small muted">iPhone wysyła pozycję tylko przy włączonym ekranie i otwartej aplikacji.</p>`}<//>`;
+}
 
 const PersonRow = ({ p, onClick }) => html`<button type="button" class="choice" onClick=${onClick}><${Face} id=${p.id} nick=${p.nick}/><span class="clip">${p.nick}<small>${seen(p)}${ride.fix ? ` • ${distanceLabel(distanceMeters(ride.fix.pos, p.pos))} stąd` : ''}</small></span></button>`;
 /** Włączanie własnej pozycji i lista osób, które teraz widać. */
 export function ShareSheet({ onDismiss, onPerson }) {
   useApp(); const now = riding(), [hours, setHours] = useState(now ? 0 : 1), people = share.people;
-  return html`<${Sheet} onDismiss=${onDismiss} label="Pozycje ekipy"><b class="big">Pokaż mnie ekipie</b>${share.on ? html`<p>${share.text}</p><${Btn} class="wide" onClick=${() => share.stop()}>Zakończ udostępnianie<//>` : crew.state !== READY ? html`<p class="muted">Najpierw zaloguj się i dołącz do ekipy.</p>` : html`
+  return html`<${Sheet} onDismiss=${onDismiss} label="Pozycje ekipy"><b class="big">Pokaż mnie ekipie</b>${share.on ? html`<p>${share.text}</p><${Btn} class="wide" onClick=${() => share.end()}>Zakończ udostępnianie<//>` : crew.state !== READY ? html`<p class="muted">Najpierw zaloguj się i dołącz do ekipy.</p>` : html`
       <p class="muted">Cała ekipa zobaczy na mapie, gdzie teraz jesteś, także pod domem. Serwer trzyma tylko ostatnią pozycję, bez przebytej drogi.</p>
       <div><${Radio} on=${hours === 1} onClick=${() => setHours(1)} label="Przez 1 godzinę"/><${Radio} on=${hours === 3} onClick=${() => setHours(3)} label="Przez 3 godziny"/>${now && html`<${Radio} on=${hours === 0} onClick=${() => setHours(0)} label="Do końca jazdy" detail="Do zakończenia nagrywania albo nawigacji, najwyżej 8 godzin"/>`}</div>
       <${Btn} class="wide" onClick=${() => { share.start(hours); onDismiss(); }}>Udostępnij pozycję<//>`}
+    ${crew.state === READY && html`<${Switch} label="Udostępniaj po wejściu w GTA MODE" detail="Na 3 godziny. Po „Zakończ” włączy się samo najwcześniej za 12 godzin." on=${auto.on} onChange=${v => auto.set(v)}/>`}
     <p class="small muted">${isIos ? 'iPhone wysyła pozycję tylko przy włączonym ekranie i otwartej aplikacji. ' : ''}Bez zasięgu ekipa widzi ostatnie znane miejsce, więc nie traktuj tego jak wezwania pomocy.</p>
     ${crew.state === READY && html`<hr/><b class="title">Teraz na mapie: ${people.length}</b>${people.map(p => html`<${PersonRow} key=${p.id} p=${p} onClick=${() => onPerson(p)}/>`)}`}<//>`;
 }

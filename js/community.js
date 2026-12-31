@@ -186,6 +186,8 @@ async function valid(rejected) {
   })();
 }
 /** Stan udostępniania pozycji; znika przy wylogowaniu i nie trafia do kopii zapasowej. */
+/** Samoczynne udostępnianie po wejściu w GTA MODE: {user, on, pause}; brak wpisu oznacza, że osoba nie widziała jeszcze ostrzeżenia. */
+export const autoSharing = { get: () => store.get('autoSharing') ?? null, set: v => store.set({ autoSharing: v }) };
 export const sharing = { get: () => store.get('sharing') ?? null, set: v => store.set({ sharing: v }) };
 /** Zgłoszenie do powiadomień z czatu: {user, endpoint}. */
 export const pushState = { get: () => store.get('push') ?? null, set: v => store.set({ push: v }), hidden: () => !!store.get('pushHint'), hide: () => store.set({ pushHint: true }) };

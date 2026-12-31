@@ -84,6 +84,7 @@ export function SettingsScreen({ data, recording, onDriver, onLevel, onAccount, 
 
 /** [wersja, ...zmiany] od najnowszej; nowe dopisuj na początku, a wydanych nie zmieniaj, bo okno po aktualizacji pokazuje wpisy nad ostatnio widzianym. */
 const OLDER = 'Wcześniejsze wersje', NEWS = [
+  ['2.5', 'Pozycja dla ekipy włącza się sama po wejściu w GTA MODE, na 3 godziny. Najpierw zobaczysz ostrzeżenie i możesz odmówić, a później wyłączysz to pod ikoną osoby na mapie'],
   ['2.4', 'Przycisk legendy na ekranie „Trasa”: także w nawigacji i podczas nagrywania włączysz lub ukryjesz tory, leśniczówki, górki i warstwy mapy', 'Okno „Co nowego” dzieli zmiany na wersje i pokazuje także te, które Cię ominęły'],
   ['2.3', 'Po wybraniu celu wystarczy dotknąć mapy, a trasa pobiegnie przez to miejsce; ikony i szlaki nie przechwytują wtedy dotknięć. W czasie jazdy przytrzymaj mapę, aby pojechać inną drogą. Planer korzysta ze wszystkich tras dodanych na mapie ekipy: pętli, prób, podjazdów i szlaków', 'Mapa nie gubi już motocykla: dwoma palcami i przyciskami + i − przybliżasz i obracasz ją wokół niego, a śledzenie działa dalej; wyłącza je dopiero przesunięcie mapy jednym palcem. Przycisk śledzenia przywraca zwykły kąt i przybliżenie'],
   ['2.2', '„Jedź i startuj” na karcie próby i pętli oraz po dotknięciu jej śladu na mapie: stań kilkanaście metrów przed startem, kliknij i ruszaj, a czas zacznie się liczyć od linii startu'],

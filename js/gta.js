@@ -10,7 +10,7 @@ import { settings, distanceLabel, kmLabel, toast, changed } from './settings.js'
 import { ride } from './ride.js';
 import { rideBase } from './rides.js';
 import { PlaceSheet, SpotSheet, SpotDialog, SpotIcon, Face, LaneSheet, LaneEditor, GuideButtons, MapTools, starsLabel } from './places.js';
-import { ShareButton, SharePill, ShareSheet, PeopleSheet, crewMarks, useCrewPeople, share } from './share.js';
+import { ShareButton, SharePill, ShareSheet, PeopleSheet, crewMarks, useCrewPeople, share, AutoShare } from './share.js';
 import { TraceEditor, TrackEditor } from './trace.js';
 
 const two = n => String(n).padStart(2, '0');
@@ -102,7 +102,7 @@ export function GtaScreen({ accent, onBack, onRide, onAccount }) {
       <section class="panel" ref=${panel}>${preview && html`<div class="row"><b class="grow">${preview.title}</b><${Btn} kind="text" onClick=${() => setOpen(preview.placeId)}>Szczegóły<//><${IconBtn} icon="close" size=${20} label="Ukryj na mapie" onClick=${() => setPreview(null)}/></div>`}
         ${(!preview || crew.error) && html`<p class=${`small ${crew.error ? 'soon' : 'muted'}`}>${hint}</p>`}
         <div class="row three">${outside ? html`<${Btn} icon="person" onClick=${onAccount}>Konto ekipy<//>` : html`<${Btn} icon="add_location" disabled=${!ready} onClick=${() => { setAddPos(null); setSheet('ADD'); }}>Dodaj<//><${Btn} kind="outline" onClick=${() => setSheet('LIST')}>Lista<//>`}<${Btn} kind="outline" onClick=${() => setSheet('LEGEND')}>Legenda<//></div></section></div>`}
-    ${sheet === 'SHARE' && html`<${ShareSheet} onDismiss=${dismiss} onPerson=${p => { dismiss(); show([p.pos]); setNear([p.id]); }}/>`}${together && html`<${PeopleSheet} ids=${together} onPick=${setNear} onDismiss=${() => setNear(null)} onGuide=${p => { setNear(null); guide(p.pos, p.nick); }}/>`}
+    <${AutoShare}/>${sheet === 'SHARE' && html`<${ShareSheet} onDismiss=${dismiss} onPerson=${p => { dismiss(); show([p.pos]); setNear([p.id]); }}/>`}${together && html`<${PeopleSheet} ids=${together} onPick=${setNear} onDismiss=${() => setNear(null)} onGuide=${p => { setNear(null); guide(p.pos, p.nick); }}/>`}
     ${sheet === 'LEGEND' && html`<${LegendSheet} hidden=${hidden} onDismiss=${dismiss}/>`}
     ${sheet === 'LIST' && html`<${PlaceList} title="Miejsca ekipy" places=${shown} here=${here} unfolded=${unfolded} onFold=${id => setUnfolded(unfolded.includes(id) ? unfolded.filter(x => x !== id) : [...unfolded, id])} lanes=${crew.lanes} onLane=${l => { dismiss(); show(l.points); setLane(l.id); }} onDismiss=${dismiss} onOpen=${p => { dismiss(); show([p.start]); setOpen(p.id); }}/>`}
     ${sheet === 'ADD' && html`<${Sheet} onDismiss=${dismiss} label="Co dodajesz?"><b class="big">Co dodajesz?</b><p class="muted">Nagraj przejazd albo użyj zapisanej trasy</p>${PLACE_TYPES.filter(t => !t.spot).map(t => html`<${TypeRow} type=${t} onClick=${() => { setAddType(t.id); setSheet('HOW'); }}/>`)}

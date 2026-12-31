@@ -36,6 +36,7 @@ Garaż i trasy z Androida przeniesiesz kopią: Ustawienia → Dane i pamięć �
 - Blokada wygaszania wymaga iOS 16.4, a w aplikacji z ikony 18.4. Na starszych ekran podtrzymuje niewidoczny film. Tryb niskiego zużycia energii może ją wyłączyć.
 - Zamiast okienka nad innymi aplikacjami jest przycisk „Przyciemnij ekran”: czarny ekran z czasem i dystansem.
 - Zamiast wibracji są dźwięki.
+- Powiadomienia z czatu wymagają iOS 16.4 i aplikacji otwieranej z ikony. Włącza je każdy sam, na czacie albo w „Konto ekipy”.
 - Przypomnienia serwisowe pojawiają się po otwarciu aplikacji, nie jako powiadomienia w tle.
 - Zmiany dla ekipy zrobione bez zasięgu wysyłają się przy otwartej aplikacji.
 - Aplikacja nie zmieni jasności ekranu; tryb słoneczny pogrubia linie i zaciemnia panele.

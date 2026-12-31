@@ -12,6 +12,7 @@ import { RouteScreen } from './route.js';
 import { GtaScreen, routeLabel } from './gta.js';
 import { ServicePlanScreen, ServiceHistory, ServiceDetail, ServiceEditor, ServiceHint, LevelDialog, NotesScreen, notesCount, dueLabel, stateColor } from './service.js';
 import { chat, ChatScreen } from './chat.js';
+import { push } from './push.js';
 import { SharePill } from './share.js';
 import { SessionCard, MthSheet } from './mth.js';
 import { BikeHero, BikeEditor, Medallion, Onboarding } from './bikes.js';
@@ -63,10 +64,11 @@ function Home({ data, bike, plan, finished, go, onService, onMth, onEdit, onAdd,
     ${data.bikes.map(b => { const on = b.id === bike.id; return html`<div key=${b.id} class=${`card row ${on ? 'selected' : ''}`}><${Medallion} key=${b.brand} brand=${b.brand} size=${40} ring=${1} enduro=${b.category === 'Enduro'}/><button type="button" class="plain grow" onClick=${() => { if (!on) update({ ...data, activeId: b.id }); }}><b>${b.brand} ${b.name}</b><small class="muted">${hours(b.hours)} mth • ${b.category} • ${b.engineCycle}${on ? '' : ' • dotknij, aby wybrać'}</small></button><${IconBtn} icon="edit" size=${20} class="accent" label=${`Edytuj ${b.name}`} onClick=${() => onEdit(b)}/>${data.bikes.length > 1 && html`<${IconBtn} icon="delete" size=${20} color=${COLORS.late} label=${`Usuń ${b.name}`} onClick=${() => onDelete(b)}/>`}</div>`; })}`;
 }
 
+const fromPush = location.search === '?czat'; if (fromPush) history.replaceState(null, '', './');
 function App() {
   const [known] = useState(garage.data.onboarded);
   useApp(); const { data } = garage, bike = activeBike(data), level = levelFrom(data.level), accent = useMemo(() => brandAccent(bike.brand), [bike.brand]);
-  const [page, setPage] = useState(ride.recordingId ? RIDE : HOME), [highlight, setHighlight] = useState(null), [menu, setMenu] = useState(false), [wizard, setWizard] = useState(!data.onboarded), [welcome, setWelcome] = useState(() => needsInstall(data.onboarded)), [android, setAndroid] = useState(needsAndroidInfo), [draft, setDraft] = useState(null), [open, setOpen] = useState(null), [selected, setSelected] = useState(null), [editor, setEditor] = useState(null), [editing, setEditing] = useState(null), [removingBike, setRemovingBike] = useState(null), [removingEntry, setRemovingEntry] = useState(null), [now, setNow] = useState(Date.now()), scroll = useRef(null);
+  const [page, setPage] = useState(fromPush && configured ? CHAT : ride.recordingId ? RIDE : HOME), [highlight, setHighlight] = useState(null), [menu, setMenu] = useState(false), [wizard, setWizard] = useState(!data.onboarded), [welcome, setWelcome] = useState(() => needsInstall(data.onboarded)), [android, setAndroid] = useState(needsAndroidInfo), [draft, setDraft] = useState(null), [open, setOpen] = useState(null), [selected, setSelected] = useState(null), [editor, setEditor] = useState(null), [editing, setEditing] = useState(null), [removingBike, setRemovingBike] = useState(null), [removingEntry, setRemovingEntry] = useState(null), [now, setNow] = useState(Date.now()), scroll = useRef(null);
   const plan = useMemo(() => planOf(bike), [bike, data.services, data.level, threshold(), Math.floor(now / 3600000)]), go = (p, mark = null) => { setPage(p); setHighlight(mark); setMenu(false); }, close = () => setOpen(null), riding = page === RIDE || page === GTA;
   useEffect(() => { const s = document.documentElement.style; for (const [k, v] of [['--accent', accent.primary], ['--accent2', accent.secondary], ['--container', accent.container], ['--onaccent', accent.onPrimary]]) s.setProperty(k, v); }, [accent]);
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 60000), f = () => { if (!document.hidden) { setNow(Date.now()); remind(); } }; document.addEventListener('visibilitychange', f); return () => { clearInterval(t); document.removeEventListener('visibilitychange', f); }; }, []);
@@ -75,6 +77,8 @@ function App() {
   useEffect(() => { if (data.onboarded) shareBike(bike); }, [data.onboarded, bike.brand, bike.name, bike.cc, bike.year, bike.engineCycle]);
   // Poza jazdą sprawdzamy co minutę, czy są nowe wiadomości; sam czat robi to częściej.
   useEffect(() => { if (riding || page === CHAT) return; const f = () => { if (!document.hidden) chat.sync(); }, t = setInterval(f, 60000); f(); document.addEventListener('visibilitychange', f); return () => { clearInterval(t); document.removeEventListener('visibilitychange', f); }; }, [riding, page === CHAT]);
+  // Dotknięcie powiadomienia otwiera czat, ale nie przerywa kreatora.
+  useEffect(() => { const on = e => { if (e.data?.type === 'open-czat') go(CHAT); }; navigator.serviceWorker?.addEventListener('message', on); return () => navigator.serviceWorker?.removeEventListener('message', on); }, []);
   useBack(() => go(page === GTA ? RIDE : HOME), page !== HOME && !wizard);
   const finished = settings.mthMode === OFF ? [] : data.bikes.map(b => [b, finishedRides(data, b.id, now, settings.mthGap * 3600000, !!ride.recordingId)]).filter(([, r]) => ridesMth(r, settings.mthCorrection) > 0);
   useEffect(() => { if (settings.mthMode === AUTO) for (const [b, rides] of finished) { const add = ridesMth(rides, settings.mthCorrection); update(addMth(garage.data, b.id, add, 'SESSION', rides)); toast(`${b.name}: doliczono ${hours(add)} mth`, true); } });
@@ -118,7 +122,7 @@ async function start() {
   try { await Tracks.init(); } catch (e) { splash.innerHTML = '<p>Nie mogę otworzyć pamięci przeglądarki. Wyłącz tryb prywatny i otwórz aplikację ponownie.</p>'; console.error(e, Date.now() - shown); return; }
   garage.data = loadData(); garage.data.activeId = activeBike(garage.data).id; ride.bikeId = garage.data.activeId; remind();
   ride.onEngine = r => update(addRide(garage.data, r)); ride.onResult = crew.submit; ride.onLane = crew.riddenLane;
-  await ride.restore().catch(console.error); crew.resume?.(); rideBase.sync(); addEventListener('online', () => rideBase.sync()); navigator.storage?.persist?.(); serviceWorker(); await wait;
+  await ride.restore().catch(console.error); crew.resume?.(); rideBase.sync(); addEventListener('online', () => rideBase.sync()); navigator.storage?.persist?.(); serviceWorker().then(push.refresh); await wait;
   render(html`<${App}/>`, document.getElementById('app')); splash.remove();
   const message = sessionStorage.getItem('sb.toast'); if (message) { sessionStorage.removeItem('sb.toast'); toast(message); }
 }

@@ -1,7 +1,7 @@
 // Praca bez zasięgu: cała aplikacja leży w pamięci telefonu. Mapy i dane ekipy zapisuje sama aplikacja (IndexedDB).
 // Po każdej zmianie plików podnieś VERSION, inaczej telefony zostaną przy starej wersji.
-const VERSION = 11, CACHE = `szuroburo-${VERSION}`;
-const js = 'app backup bikes chat community crew db garage geo gta icons map mth places ride rides route router screens sensors service settings share spots tiles trace tracks ui worker';
+const VERSION = 12, CACHE = `szuroburo-${VERSION}`;
+const js = 'app backup bikes chat community crew db garage geo gta icons map mth places push ride rides route router screens sensors service settings share spots tiles trace tracks ui worker';
 const logos = 'beta fantic gasgas honda husqvarna kawasaki ktm rieju sherco suzuki tmracing yamaha';
 const FILES = ['./', 'style.css', 'config.js', 'manifest.webmanifest', 'vendor/preact.js', 'vendor/maplibre-gl.js', 'vendor/maplibre-gl.css', ...js.split(' ').map(n => `js/${n}.js`),
   ...'bg.jpg iconorlogo.jpg logo1.jpg awake.mp4 icon-180.png icon-192.png icon-512.png'.split(' ').map(n => `img/${n}`), ...logos.split(' ').map(n => `img/logo_${n}.webp`)];
@@ -9,6 +9,18 @@ const FILES = ['./', 'style.css', 'config.js', 'manifest.webmanifest', 'vendor/p
 // Nowa wersja czeka, aż stara zostanie zamknięta, więc nic nie zmieni się w trakcie nagrywania.
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' }))))));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(names => Promise.all(names.filter(n => n.startsWith('szuroburo-') && n !== CACHE).map(n => caches.delete(n)))).then(() => self.clients.claim())));
+
+/** Powiadomienie z czatu. iPhone wymaga pokazania każdego, więc otwarty czat dopiero potem je zamyka. */
+self.addEventListener('push', e => e.waitUntil((async () => {
+  let m = {}; try { m = e.data.json(); } catch { }
+  await self.registration.showNotification(m.nick || 'Czat ekipy', { body: m.body || 'Nowa wiadomość', icon: 'img/icon-192.png', tag: m.id || 'czat', lang: 'pl' });
+  for (const c of await self.clients.matchAll({ type: 'window', includeUncontrolled: true })) c.postMessage({ type: 'czat' });
+})()));
+self.addEventListener('notificationclick', e => { e.notification.close(); e.waitUntil((async () => {
+  const [open] = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+  if (!open) return self.clients.openWindow('./?czat');
+  open.postMessage({ type: 'open-czat' }); return open.focus();
+})()); });
 
 /** Safari odtwarza film tylko z odpowiedzi na żądanie fragmentu pliku. */
 async function part(response, range) {

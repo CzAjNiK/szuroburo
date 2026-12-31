@@ -109,6 +109,11 @@ export const api = {
   /** Wiadomości czatu od najstarszej; [after] ogranicza je do nowszych niż podana. */
   messages: async (s, crewId, after) => (await rows(s, `crew_messages?select=id,body,created_at,author_id,author:profiles!author_id(nick)&group_id=eq.${crewId}${after ? `&created_at=gt.${encodeURIComponent(after)}` : ''}&order=created_at.desc&limit=300`)).map(m => ({ id: m.id, body: m.body, at: m.created_at, author: m.author_id, nick: m.author?.nick?.trim() || 'Były członek ekipy' })).reverse(),
   addMessage: (s, crewId, id, body) => request('POST', 'rest/v1/crew_messages', { id, group_id: crewId, body }, s.accessToken),
+  /** Prosi serwer o powiadomienie reszty ekipy o własnej wiadomości. */
+  notifyCrew: (s, message) => request('POST', 'functions/v1/czat', { message }, s.accessToken),
+  pushKey: async s => (await request('POST', 'functions/v1/czat', {}, s.accessToken)).key,
+  savePush: (s, endpoint, p256dh, auth) => rpc(s, 'save_push', { p_endpoint: endpoint, p_p256dh: p256dh, p_auth: auth }),
+  dropPush: (s, endpoint) => rpc(s, 'drop_push', { p_endpoint: endpoint }),
   deleteMessage: (s, id) => request('DELETE', `rest/v1/crew_messages?id=eq.${id}`, null, s.accessToken),
   removeMember: (s, id, member) => rpc(s, 'remove_member', { target_group: id, member }),
   /** Ostatnia pozycja na mapie ekipy; age i left to sekundy: ile minęło od pomiaru i ile jeszcze ma być widoczna. */
@@ -176,12 +181,14 @@ async function valid(rejected) {
 }
 /** Stan udostępniania pozycji; znika przy wylogowaniu i nie trafia do kopii zapasowej. */
 export const sharing = { get: () => store.get('sharing') ?? null, set: v => store.set({ sharing: v }) };
+/** Zgłoszenie do powiadomień z czatu: {user, endpoint}. */
+export const pushState = { get: () => store.get('push') ?? null, set: v => store.set({ push: v }), hidden: () => !!store.get('pushHint'), hide: () => store.set({ pushHint: true }) };
 export const account = {
   stored: () => store.get('session'),
   open: s => store.set({ session: s }),
   /** Po wylogowaniu znika też zapamiętana mapa ekipy; niewysłane ślady i zdjęcia zostają. */
   async close() {
-    store.clear(); await Files.remove(CACHE); await Files.remove(RIDES_CACHE); await Files.remove(CHAT_CACHE);
+    store.clear(); navigator.serviceWorker?.getRegistration().then(r => r?.pushManager?.getSubscription()).then(s => s?.unsubscribe()).catch(() => { }); await Files.remove(CACHE); await Files.remove(RIDES_CACHE); await Files.remove(CHAT_CACHE);
     const keep = new Set(queue.pendingIds()); for (const k of await Files.keys(TRACK)) if (!keep.has(k.slice(TRACK.length))) await Files.remove(k);
     await queue.trimPhotos(new Set());
   },

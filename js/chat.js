@@ -5,6 +5,7 @@ import { changed } from './settings.js';
 import { configured, account, api, CHAT_CACHE } from './community.js';
 import { crew, LOADING } from './crew.js';
 import { Face } from './places.js';
+import { push, PushHint } from './push.js';
 
 export const MAX_MESSAGE = 1000;
 let owner = '', crewId = null, running = null, epoch = 0, draftId = null, read = '';
@@ -28,6 +29,7 @@ export const chat = {
     try { await account.with(s => api.addMessage(s, crewId, draftId.id, body)); }
     catch (e) { if (e.status !== 409) { chat.error = e.code === '42501' ? 'Nie należysz już do tej ekipy.' : e.message; return false; } }
     finally { chat.sending = false; changed(); }
+    const { id } = draftId; account.with(s => api.notifyCrew(s, id)).catch(() => { });
     draftId = null; await running; await chat.sync(); return true;
   },
   async remove(m) { try { await account.with(s => api.deleteMessage(s, m.id)); chat.list = chat.list.filter(x => x.id !== m.id); keep(); } catch (e) { chat.error = e.message; } changed(); await running; chat.sync(true); }
@@ -62,12 +64,13 @@ export function ChatScreen({ onAccount }) {
   const box = () => end.current?.closest('.scroll'), force = useRef(true), b = box(), near = !b || b.scrollHeight - b.scrollTop - b.clientHeight < 120;
   useLayoutEffect(() => { const b = box(); if (b && (near || force.current)) b.scrollTop = b.scrollHeight; if (last) force.current = false; }, [last, chat.member]);
   useEffect(() => { if (!document.hidden) chat.markRead(); });
+  useEffect(() => { const f = () => { if (!document.hidden) { push.clear(); chat.sync(); } }, on = e => { if (e.data?.type === 'czat') f(); }; f(); document.addEventListener('visibilitychange', f); navigator.serviceWorker?.addEventListener('message', on); return () => { document.removeEventListener('visibilitychange', f); navigator.serviceWorker?.removeEventListener('message', on); }; }, []);
   const send = async () => { force.current = true; if (await chat.send(text)) setText(t => t === text ? '' : t); };
   if (!me || chat.member === false) return html`<${SectionHeader} title="Czat ekipy" subtitle="Rozmowa tylko dla ekipy"/><${EmptyState} icon="chat" title=${me ? 'Najpierw dołącz do ekipy' : 'Zaloguj się na konto ekipy'} detail="Czat widzą tylko osoby z Twojej ekipy."/><${Btn} class="wide" onClick=${onAccount}>Konto ekipy<//>`;
   return html`<${SectionHeader} title="Czat ekipy" subtitle="Wiadomości znikają po 30 dniach"/>${!chat.loaded && !chat.list.length && html`<${Progress}/>`}
     <div class="chat">${chat.loaded && !chat.error && !chat.list.length && html`<${EmptyState} icon="chat" title="Cisza w ekipie" detail="Napisz pierwszą wiadomość."/>`}
       ${chat.list.map((m, i) => { const own = m.author === me, first = chat.list[i - 1]?.author !== m.author, on = picked === m.id; return html`<div key=${m.id} class=${`msg ${own ? 'own' : ''}`}>${!own && html`<span class="who">${first && html`<${Face} id=${m.author} nick=${m.nick} size=${32}/>`}</span>`}<div>
         ${!own && first && html`<small class="muted">${m.nick}</small>`}<button type="button" class="bubble" aria-expanded=${on} onClick=${() => setPicked(on ? null : m.id)}><span>${m.body}</span><small>${messageTime(m.at)}</small></button>${on && (own || crew.admin) && html`<${Btn} kind="text" danger onClick=${() => setRemoving(m)}>Usuń<//>`}</div></div>`; })}</div>
-    <div class="composer">${chat.error && html`<p class="late small">${chat.error}</p>`}<div class="row"><${Field} class="grow" label="Wiadomość" value=${text} onInput=${setText} max=${MAX_MESSAGE} multi rows=${1}/><${Btn} disabled=${!text.trim() || chat.sending || !chat.member} onClick=${send}>${chat.sending ? 'Wysyłam…' : 'Wyślij'}<//></div></div><i ref=${end}/>
+    <div class="composer">${chat.member && html`<${PushHint}/>`}${chat.error && html`<p class="late small">${chat.error}</p>`}<div class="row"><${Field} class="grow" label="Wiadomość" value=${text} onInput=${setText} max=${MAX_MESSAGE} multi rows=${1}/><${Btn} disabled=${!text.trim() || chat.sending || !chat.member} onClick=${send}>${chat.sending ? 'Wysyłam…' : 'Wyślij'}<//></div></div><i ref=${end}/>
     ${removing && html`<${Confirm} title="Usunąć wiadomość?" text="Zniknie u całej ekipy." onDismiss=${() => setRemoving(null)} onConfirm=${() => { const m = removing; setRemoving(null); setPicked(null); chat.remove(m); }}/>`}`;
 }

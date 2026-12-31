@@ -49,7 +49,7 @@ async function router(points, legal, lanes, own) {
     // Brak miejsca w telefonie nie może zatrzymać samej trasy.
     try { await Files.put(key, await pack(text)); await Files.trim('terrain/', MAX_AREAS); } catch { }
   }
-  const near = lanes.filter(l => l.points.some(p => contains(area, p, 0))), tracks = own.filter(o => o.points.some(p => contains(area, p, 0))), same = JSON.stringify([key, legal, near, tracks.map(o => [o.id, o.points.length])]);
+  const near = lanes.filter(l => l.points.some(p => contains(area, p, 0))), tracks = own.filter(o => o.points.some(p => contains(area, p, 0))), same = JSON.stringify([key, legal, near, tracks.map(o => [o.id, o.points.length, o.points.reduce((s, p) => s + p.lat + p.lon, 0)])]);
   if (recent?.same === same) return recent.router;
   let json; try { json = JSON.parse(text ?? await unpack((await Files.get(key)).data)); } catch { await Files.remove(key); throw new Problem('Zapisane dane terenu są uszkodzone. Spróbuj jeszcze raz.'); }
   recent = { same, router: new TerrainRouter(json, legal, near, tracks.map(o => o.points)) }; return recent.router;

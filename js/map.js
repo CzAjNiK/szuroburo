@@ -1,11 +1,11 @@
 // Mapa: linie tras, znaczniki, kamera nawigacji i drogi. Odpowiedniki: RouteMap.kt, RoadOverlay.kt, PlacesOverlay.kt, MotoArt.kt
-import { html, useEffect, useRef, useState, MapButton, Icon } from './ui.js';
+import { html, useEffect, useRef, useState, useMemo, MapButton, Icon } from './ui.js';
 import { ICONS } from './icons.js';
 import { registerTiles, ask } from './tiles.js';
 import { settings, toast } from './settings.js';
 import { PLACE, laneState, OPEN, BLOCKED, poiType } from './community.js';
 import { spotKind } from './spots.js';
-import { RouteGeometry, distanceMeters, angleDifference, clamp } from './geo.js';
+import { RouteGeometry, distanceMeters, angleDifference, clamp, handles, bend } from './geo.js';
 
 /** Android liczy przybliżenie w pikselach ekranu i kaflach 256, MapLibre w punktach i kaflach 512. */
 const Z = 2.46, TILT = 48, TILT_ZOOM = .38, MAIN_ZOOM = 9 - Z, DIRT_ZOOM = 12.5 - Z;
@@ -54,6 +54,8 @@ const disc = (g, x, y, r, color) => { g.fillStyle = color; g.beginPath(); g.arc(
 const signArt = (name, size) => drawing(`sign:${name}:${size}`, size, size, g => icon(g, name, 0, 0, size, '#fff'));
 const placeArt = (type, size) => type.id === 'lodge' ? signArt(type.icon, size) : drawing(`place:${type.id}:${size}`, size, size, g => { disc(g, size / 2, size / 2, size / 2, '#fff'); disc(g, size / 2, size / 2, size / 2 * .89, type.color); icon(g, type.icon, size * .24, size * .24, size * .52, '#fff'); });
 const dotArt = (color, size) => drawing(`dot:${color}:${size}`, size + 2, size + 2, g => { disc(g, size / 2 + 1, size / 2 + 1, size / 2, '#fff'); disc(g, size / 2 + 1, size / 2 + 1, size / 2 - 2.5, color); });
+/** Trasa potwierdzona do nawigowania. */
+const APPROVED = '#22C55E', APPROVED_EDGE = '#E03131';
 const pinArt = () => drawing('pin', 46, 46, g => { icon(g, 'pin', 0, 0, 46, '#fff'); icon(g, 'pin', 3.3, 3.3, 39.4, '#E03131'); });
 const arrowArt = (accent, directional) => drawing(`arrow:${accent}:${directional}`, 38, 38, g => {
   g.fillStyle = accent; g.strokeStyle = '#fff'; g.lineWidth = 3; g.lineJoin = 'round'; g.beginPath();
@@ -104,7 +106,7 @@ class Controller {
     if (this.sat !== sat) { this.sat = sat; m.setLayoutProperty('osm', 'visibility', sat ? 'none' : 'visible'); m.setLayoutProperty('sat', 'visibility', sat ? 'visible' : 'none'); }
     const layers = { names: !!p.extras && sat && settings.mapNames, main: !!p.extras && sat && settings.mapRoads, dirt: !!p.extras && settings.legalRoads, guess: !!p.extras && settings.guessRoads, local: !!p.extras && settings.guessRoads }, look = JSON.stringify(layers);
     if (this.look !== look) { this.look = look; this.layers = layers; for (const k in layers) m.setLayoutProperty(k, 'visibility', layers[k] ? 'visible' : 'none'); this.cells(); }
-    const key = [c.route, c.trail, c.nearby, c.via, c.lanes, c.allowed, c.bold, c.nearbyAccent, p.accent, c.pois, c.ridden, c.closed];
+    const key = [c.route, c.trail, c.nearby, c.via, c.lanes, c.allowed, c.bold, c.nearbyAccent, p.accent, c.pois, c.ridden, c.closed, c.approved, c.quiet, c.routeApproved];
     if (!this.drawn || key.some((v, i) => v !== this.drawn[i])) { this.drawn = key; this.lines(c, p.accent); }
     const position = c.position || c.trail?.[c.trail.length - 1] || null, approach = position && c.approach;
     if (approach || this.approached) { this.approached = !!approach; this.lines(c, p.accent, approach && [position, c.approach]); }
@@ -116,8 +118,9 @@ class Controller {
     const add = (to, points, color, width, { casing, dashed = false } = {}) => { if (!points || points.length < 2) return; const g = { type: 'LineString', coordinates: points.map(lonLat) }, f = (c, w, d) => to.push({ type: 'Feature', geometry: g, properties: { c, w, d, o: order++ } }); if (casing) f(casing, width + 3, false); f(color, width, dashed); };
     for (const l of c.ridden || []) { add(low, l, '#17191C', 4.5 * wide); add(low, l, '#C6E619', 2.5 * wide); }
     for (const l of c.lanes || []) { add(low, l.points, '#17191C', 6 * wide); add(low, l.points, laneColor(l, c.allowed || new Set()), 3.5 * wide, { dashed: laneState(l) !== OPEN }); }
-    for (const n of c.nearby || []) if (c.nearbyAccent) { add(low, n, '#17191C', 6 * wide); add(low, n, accent, 3 * wide, { dashed: true }); } else add(low, n, '#465464', 3, { casing: 'rgba(255,255,255,.78)', dashed: true });
-    add(high, c.route, accent, 6 * wide, { casing: '#fff' }); add(high, c.trail, '#FFD60A', 4 * wide, { casing: '#17191C' });
+    for (const n of c.nearby || []) if (c.quiet?.includes(n)) continue; else if (c.nearbyAccent) { add(low, n, '#17191C', 6 * wide); add(low, n, accent, 3 * wide, { dashed: true }); } else add(low, n, '#465464', 3, { casing: 'rgba(255,255,255,.78)', dashed: true });
+    for (const l of c.approved || []) add(low, l, APPROVED, 4 * wide, { casing: APPROVED_EDGE });
+    if (c.routeApproved) add(high, c.route, APPROVED, 6 * wide, { casing: APPROVED_EDGE }); else add(high, c.route, accent, 6 * wide, { casing: '#fff' }); add(high, c.trail, '#FFD60A', 4 * wide, { casing: '#17191C' });
     for (const s of c.via || []) if (s.length > 1) add(high, s, '#1E78E6', 3 * wide);
     for (const s of c.closed || []) add(high, s, '#E03131', 4 * wide);
     if (approach) add(high, approach, '#fff', 4, { casing: '#17191C', dashed: true });
@@ -254,7 +257,7 @@ class Controller {
 }
 
 /**
- * content: {route, trail, nearby, pois, position, heading, approach, navigating, nearbyAccent, bold, pin, via, places, spots, lanes, allowed, ridden, closed, focus}
+ * content: {route, trail, nearby, pois, position, heading, approach, navigating, nearbyAccent, approved, quiet, routeApproved, bold, pin, via, places, spots, lanes, allowed, ridden, closed, focus}
  * speed (m/s) włącza samoczynne przybliżenie, tilt pochyla mapę w nawigacji, extras dodaje nazwy i drogi według ustawień,
  * north trzyma północ u góry także w czasie jazdy.
  */
@@ -280,6 +283,20 @@ export function DrawLayer({ map, onStroke, accent }) {
   const point = e => { const r = ref.current.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
   const end = send => { const l = line.current; line.current = null; draw(); if (send && l?.length > 1 && map) onStroke(l.map(p => map.geo(p[0], p[1])), distanceMeters(map.geo(...l[0]), map.geo(l[0][0] + 28, l[0][1]))); };
   return html`<canvas class="drawlayer" ref=${ref} onPointerDown=${e => { if (line.current) return; ref.current.setPointerCapture(e.pointerId); line.current = [point(e)]; }} onPointerMove=${e => { if (!line.current) return; line.current.push(point(e)); draw(); }} onPointerUp=${() => end(true)} onPointerCancel=${() => end(false)}/>`;
+}
+/** Uchwyty na trasie: przeciągnięcie przesuwa punkt, dotknięcie pokazuje kosz. Poza uchwytami mapa działa normalnie. */
+export function PointLayer({ map, edit, onChange, accent }) {
+  const [, tick] = useState(0), [drag, setDrag] = useState(null), [picked, setPicked] = useState(null), hold = useRef(null), { line } = edit;
+  useEffect(() => { const f = () => tick(n => n + 1); map?.map.on('move', f); return () => map?.map.off('move', f); }, [map]); useEffect(() => { setPicked(null); setDrag(null); hold.current = null; }, [line]);
+  const x = (map?.width || 0) / 2, y = (map?.height || 0) / 2, reach = map ? 2 ** (Math.round(Math.log2(distanceMeters(map.geo(x, y), map.geo(x + 28, y))) * 2) / 2) : 1, marks = useMemo(() => handles(line, reach), [line, reach]); useEffect(() => setPicked(null), [reach]);
+  if (!map) return null; const at = p => map.map.project([p.lon, p.lat]), usable = i => marks[i].along >= edit.from && (i > 0 || edit.start) && (i < marks.length - 1 || edit.end), commit = (i, p) => { setPicked(null); onChange(bend(line, marks, i, p, reach)); };
+  const down = i => e => { e.currentTarget.setPointerCapture(e.pointerId); const q = at(marks[i].pos); hold.current = { i, dx: q.x - e.clientX, dy: q.y - e.clientY, x: e.clientX, y: e.clientY, moved: false }; };
+  const move = e => { const h = hold.current; if (!h) return; if (Math.hypot(e.clientX - h.x, e.clientY - h.y) > 6) h.moved = true; if (h.moved) setDrag({ i: h.i, x: e.clientX + h.dx, y: e.clientY + h.dy }); };
+  const up = e => { const h = hold.current; hold.current = null; if (!h) return; if (h.moved) commit(h.i, map.geo(e.clientX + h.dx, e.clientY + h.dy)); else setPicked(picked === h.i ? null : h.i); setDrag(null); };
+  const near = drag && [marks[drag.i - 1], null, marks[drag.i + 1]].flatMap(m => m === null ? [drag] : m ? [at(m.pos)] : []), trash = picked != null && marks.length > 2 && marks[picked] && at(marks[picked].pos);
+  return html`<div class="points">${near && html`<svg>${[['#fff', 9], [accent, 5]].map(([c, w]) => html`<polyline points=${near.map(q => `${q.x},${q.y}`).join(' ')} fill="none" stroke=${c} stroke-width=${w} stroke-linejoin="round" stroke-linecap="round"/>`)}</svg>`}
+    ${marks.map((m, i) => { if (!usable(i)) return null; const q = drag?.i === i ? drag : at(m.pos); if (drag?.i !== i && (q.x < -20 || q.y < -20 || q.x > x * 2 + 20 || q.y > y * 2 + 20)) return null; return html`<button key=${i} class=${picked === i ? 'on' : ''} aria-label=${`Punkt trasy ${i + 1}`} style=${{ left: `${q.x}px`, top: `${q.y}px`, '--c': accent }} onPointerDown=${down(i)} onPointerMove=${move} onPointerUp=${up} onPointerCancel=${() => { hold.current = null; setDrag(null); }}/>`; })}
+    ${trash && !drag && html`<button class="trash" aria-label="Usuń punkt" style=${{ left: `${trash.x}px`, top: `${trash.y - 46}px` }} onClick=${() => commit(picked, null)}><${Icon} name="delete"/></button>`}</div>`;
 }
 /** Dojazd drogami liczy aplikacja map; dostaje tylko współrzędne i nazwę celu. */
 export const roadsUrl = (p, name) => `https://maps.apple.com/?daddr=${p.lat},${p.lon}&q=${encodeURIComponent(name)}`;

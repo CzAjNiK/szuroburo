@@ -5,7 +5,7 @@ import { ask } from './tiles.js';
 import { rideBase, riddenLines, isRidden, closeMemory, correctConfirmed, MEMORY, LIVE, CONFIRMED } from './rides.js';
 import { simplify } from './router.js';
 import { changed, toast, settings, OFF, VIBRATION_LEVELS, distanceLabel, durationLabel } from './settings.js';
-import { distanceMeters, lineLength, RouteGeometry, RouteNavigator, NavPhase, shouldReverse, MAX_VIA, insertStop, addStroke, remainingVia, viaText, parseVia, everyMeters, LaneWatch, slackMeters } from './geo.js';
+import { distanceMeters, lineLength, RouteGeometry, RouteNavigator, NavPhase, shouldReverse, MAX_VIA, insertStop, addStroke, remainingVia, viaText, parseVia, everyMeters, LaneWatch, slackMeters, mergeStroke, farthest, cleanStroke, unhook, straighten } from './geo.js';
 import { lanePaths, PLACE } from './community.js';
 import { Attempt } from './crew.js';
 import { engineRuns } from './garage.js';
@@ -23,7 +23,7 @@ let moving = false, lastAlong = 0, offSince = 0, rerouted = 0, plan = null, viaP
 /** Nazwa trasy narysowanej bez wskazania celu; jej celem jest koniec ostatniej kreski. */
 const DRAWN = 'Narysowana trasa', own = new Map(); let strokes = Promise.resolve(), pace = 0, paceTime = 0;
 /** Ostatnio potwierdzona trasa. */
-let confirmed = null, /** Potwierdzone trasy z dozwolonym odchyleniem: [{shape, slack}]. */ loose = []; const shapeKey = l => [l.length, l[0].lat, l[0].lon, l[l.length - 1].lat, l[l.length - 1].lon].join();
+let confirmed = null, /** Przebiegi sprzed poprawek potwierdzonych tras. */ edits = [], /** Potwierdzone trasy z dozwolonym odchyleniem: [{shape, slack}]. */ loose = []; const shapeKey = l => [l.length, l[0].lat, l[0].lon, l[l.length - 1].lat, l[l.length - 1].lon].join();
 const watch = new LaneWatch();
 const LONG = [0, 180], ALARM = [0, 350, 150, 350];
 
@@ -37,7 +37,7 @@ export const ride = {
   /** Ślady widocznych miejsc ekipy: [{place, line}]. */ crewTrails: [],
   /** Aktywna nawigacja: {record, reverse, points, navigator}. */ nav: null, navStatus: null, pin: savedPin(), pinReached: false,
   /** Podgląd wyliczonej trasy {target, route, problem, via}, zanim kierowca ruszy. */ terrain: null, /** Punkty pośrednie i narysowane odcinki. */ via: [], /** Cel, do którego trwa liczenie trasy. */ planning: null,
-  /** Trwa rysowanie: mapa stoi w miejscu, także podczas prowadzenia. */ drawing: false, /** Kreska jest właśnie dopasowywana do dróg. */ snapping: false, /** Poprzednie wersje trasy, po której trwa jazda. */ navPast: [], /** Przejechane odcinki w okolicy. */ ridden: [],
+  /** Trwa rysowanie: mapa stoi w miejscu, także podczas prowadzenia. */ drawing: false, /** Kreska jest właśnie dopasowywana do dróg. */ snapping: false, /** Poprzednie wersje trasy, po której trwa jazda. */ navPast: [], /** Przejechane odcinki w okolicy. */ ridden: [], /** Potwierdzone trasy w okolicy. */ approved: [],
   legalRoutes: store.get('legalRoutes', true), attempt: null, draft: PLACE[store.get('draftType')] ? store.get('draftType') : null,
   follow: true, centerRequest: 0, fitRequest: 0, importing: false, layer: store.get('satellite', false) ? 'SATELLITE' : 'MAP', fullscreen: false, zoomOffset: 0,
   lanes: [], allowed: new Set(),
@@ -48,7 +48,9 @@ export const ride = {
   get elapsed() { return ride.recordingId ? RideClock.elapsed() : 0; },
   get route() { return ride.nav?.points || ride.terrain?.route?.points || ride.loadedPoints; },
   get planTarget() { const r = ride.loaded, p = ride.loadedPoints; return ride.planning || ride.terrain?.target || (r?.status === 'planned' && !ride.guided && p.length ? { pos: p[p.length - 1], name: r.name } : null); },
-  get canUndoVia() { return ride.guided ? ride.navPast.length > 0 : viaPast.length > 0 || ride.via.length > 0; },
+  /** Wczytana potwierdzona trasa, którą kreska poprawia od razu, bez planera. */
+  get editing() { return !ride.guided && !ride.planning && !ride.terrain && ride.loaded?.status === CONFIRMED ? ride.loaded : null; },
+  get canUndoVia() { return ride.editing ? edits.some(e => e.id === ride.editing.id) : ride.guided ? ride.navPast.length > 0 : viaPast.length > 0 || ride.via.length > 0; },
   /** Ile metrów zostało do celu; null, gdy nie ma celu albo pozycji. */
   get toGoal() { return ride.nav ? ride.navStatus?.toGoal ?? ride.nav.navigator.geometry.total : ride.pin && ride.fix ? distanceMeters(ride.fix.pos, ride.pin.pos) : null; },
   /** Szacowany czas do celu w minutach, po minucie jazdy z tą prędkością. */
@@ -178,29 +180,37 @@ export const ride = {
    * Prowadzi po kresce narysowanej na mapie; reach to dokładność palca w metrach. Bez celu trasa kończy się tam, gdzie kreska,
    * a podczas jazdy zmienia trwającą trasę. Kreski idą po kolei, bo dopasowanie do dróg trwa chwilę.
    */
-  guideAlong: (stroke, reach) => (strokes = strokes.then(async () => {
+  guideAlong: (raw, reach) => (strokes = strokes.then(async () => {
+    const stroke = cleanStroke(raw, reach); if (ride.editing) return editConfirmed(ride.editing, stroke, reach);
     const from = ride.fix?.pos; if (!from) return toast('Czekam na sygnał GPS'); if (ride.attempt) return;
     const session = ride.nav, pin = ride.pin, target = ride.planTarget, free = !session && !pin && (!target || target.name === DRAWN);
-    let line = stroke, exact = false;
-    if (settings.snapRoads) {
-      ride.snapping = true; changed();
-      try { const around = [from, ...target ? [target.pos] : []]; line = await ask('snap', { around, stroke: stroke.map(flat), reach: Math.max(20, Math.min(250, reach * 1.2)), ...await roadsFor(around, null) }); exact = line.length !== stroke.length || line.some((p, i) => p.lat !== stroke[i].lat); } catch { } finally { ride.snapping = false; changed(); }
-      if (ride.nav !== session || ride.pin !== pin || ride.attempt) return;
-    }
+    const shown = pin ? [] : session ? session.points : ride.terrain?.route?.points ?? (target && ride.loaded?.status === 'planned' ? ride.loadedPoints : []);
+    const [line, exact] = await snapStroke(stroke, reach, [from, ...target ? [target.pos] : []], shown); if (ride.nav !== session || ride.pin !== pin || ride.attempt) return;
     const to = session ? session.points[session.points.length - 1] : pin?.pos ?? (free ? null : ride.planTarget?.pos); if (!to && !free) return;
     const along = session?.navigator.phase === NavPhase.APPROACH ? session.navigator.joinMatch(from, null)?.along ?? 0 : lastAlong;
     const before = session ? session.record.status === 'planned' ? remainingVia(ride.via, session.navigator.geometry, along, from) : [restOf(session.points, session.navigator.geometry, along)] : pin ? [] : ride.via;
-    const next = addStroke(from, before, to, line, reach, exact); if (!next) return toast('Kreska jest za krótka');
+    const visible = shown.length > 1 ? shown : before.length ? [from, ...before.flat(), ...to ? [to] : []] : [];
+    const next = mergeStroke(visible, before, line, reach, { free, exact }) ?? addStroke(from, before, to, line, reach, exact); if (!next) return toast('Kreska jest za krótka');
     if (next.length > MAX_VIA) return toast(`Trasa ma już ${MAX_VIA} punktów i odcinków`);
     if (!session && !pin) return free && !target ? ride.planTo(endOf(next), DRAWN, next) : changeVia(next);
-    const mine = plan = {}; ride.snapping = true; changed(); const [route, problem] = await compute(from, to, next); ride.snapping = false; if (plan === mine) plan = null; else return changed();
-    if (ride.nav !== session || ride.pin !== pin) return changed(); if (!route) { changed(); return toast(problem, true); }
-    const past = [...ride.navPast, session ? { record: session.record, reverse: session.reverse, points: session.points, via: ride.via } : { pin }];
-    await drive(route.points, session?.record.name || pin?.name || 'Zmieniona trasa', next); ride.navPast = past; changed();
-    if (route.bannedM >= 1) toast(`Uwaga: ${distanceLabel(route.bannedM)} bez prawa wjazdu`, true);
+    await redrive(from, to, next);
   }).catch(() => toast('Nie udało się dodać kreski'))),
+  /** Trasa, którą można poprawiać punktami: {line, from, ends}; from to miejsce, od którego jest jeszcze przed kierowcą. */
+  get editable() {
+    if (ride.attempt || ride.pin || ride.snapping || ride.planning) return null;
+    if (ride.editing) { const l = ride.loadedPoints, open = l.length > 1 && distanceMeters(l[0], l[l.length - 1]) > 5; return l.length > 1 ? { line: l, from: 0, start: open, end: open } : null; }
+    if (ride.nav) return { line: ride.nav.points, from: lastAlong, start: false, end: false };
+    return ride.planTarget && ride.route.length > 1 ? { line: ride.route, from: 0, start: false, end: ride.planTarget.name === DRAWN } : null;
+  },
+  /** Przyjmuje trasę poprawioną punktami; dalej biegnie dokładnie tak, jak ją ustawiono. */
+  applyLine: line => (strokes = strokes.then(async () => {
+    const session = ride.nav; if (ride.editing) { const { id } = ride.editing, points = ride.loadedPoints; await reshape(id, simplify(line, 1)); edits = [...edits.slice(-19), { id, points }]; return changed(); }
+    if (!session) return changeVia([line.map(flat)]); const from = ride.fix?.pos; if (!from) return toast('Czekam na sygnał GPS');
+    await redrive(from, flat(line[line.length - 1]), [restOf(line, new RouteGeometry(line), lastAlong)]);
+  }).catch(() => toast('Nie udało się zmienić trasy'))),
   /** Cofa ostatnią kreskę, także w czasie jazdy. */
   async undoStroke() {
+    const editing = ride.editing; if (editing) { const i = edits.findLastIndex(e => e.id === editing.id); if (i >= 0) { const [e] = edits.splice(i, 1); await reshape(e.id, e.points); } return; }
     if (!ride.guided) return ride.undoVia(); const last = ride.navPast[ride.navPast.length - 1], past = ride.navPast.slice(0, -1); if (!last) return;
     if (last.pin) ride.startPin(last.pin.pos, last.pin.name); else if (last.record.status === 'planned') await drive(last.points, last.record.name, last.via); else await ride.startNavigation(last.record, last.reverse, false);
     ride.navPast = past; changed();
@@ -241,6 +251,30 @@ export const ride = {
 /** Reszta śladu od danego miejsca, z punktami tylko tam, gdzie coś wnoszą. */
 function restOf(points, shape, along) { const out = [shape.at(along)]; let done = 0; for (let i = 1; i < points.length; i++) { done += distanceMeters(points[i - 1], points[i]); if (done > along + 1) out.push(flat(points[i])); } return out.length > 2 ? simplify(out, 2) : out; }
 const endOf = via => { const s = via[via.length - 1]; return s[s.length - 1]; };
+/** Zmienia trasę w czasie jazdy; poprzednią można cofnąć. */
+async function redrive(from, to, next) {
+  const session = ride.nav, pin = ride.pin;
+  const mine = plan = {}; ride.snapping = true; changed(); const [route, problem] = await compute(from, to, next); ride.snapping = false; if (plan === mine) plan = null; else return changed();
+  if (ride.nav !== session || ride.pin !== pin) return changed(); if (!route) { changed(); return toast(problem, true); }
+  const past = [...ride.navPast, session ? { record: session.record, reverse: session.reverse, points: session.points, via: ride.via } : { pin }];
+  await drive(route.points, session?.record.name || pin?.name || 'Zmieniona trasa', next); ride.navPast = past; changed();
+  if (route.bannedM >= 1) toast(`Uwaga: ${distanceLabel(route.bannedM)} bez prawa wjazdu`, true);
+}
+/** Przykleja kreskę do dróg. Gdy przyklejenie cofnęłoby poprawkę na dotychczasową trasę, zostaje kreska kierowcy. Zwraca [linia, czy przyklejona]. */
+async function snapStroke(stroke, reach, around, shown, except) {
+  if (!settings.snapRoads) return [stroke, false];
+  ride.snapping = true; changed(); let line = stroke;
+  try { line = await ask('snap', { around, stroke: stroke.map(flat), reach: Math.max(20, Math.min(250, reach * 1.2)), ...await roadsFor(around, null, except) }); } catch { } finally { ride.snapping = false; changed(); }
+  const exact = line.length !== stroke.length || line.some((p, i) => p.lat !== stroke[i].lat); if (exact) line = straighten(line, stroke, reach);
+  return exact && shown.length > 1 && farthest(line, shown) <= 12 && farthest(stroke, shown) > Math.max(15, reach * .7) ? [stroke, false] : [line, exact];
+}
+/** Poprawia zapisaną trasę w miejscu, bez dojazdu i bez planera. */
+async function editConfirmed(record, stroke, reach) {
+  const points = ride.loadedPoints, [line, exact] = await snapStroke(stroke, reach, [points[0]], points, record.id); if (ride.editing?.id !== record.id) return;
+  const next = mergeStroke(points, [points], line, reach, { free: true, open: true, exact }); if (!next) return toast('Zacznij albo skończ kreskę na trasie');
+  await reshape(record.id, simplify(next.flat(), 1)); edits = [...edits.slice(-19), { id: record.id, points }]; changed();
+}
+async function reshape(id, points) { await Tracks.replace(id, points); cache.delete(id); own.delete(id); ownKey = nearKey = ''; await ride.refresh(); await updateNearby(); }
 function begin() { if (!ride.drawing) { ride.follow = true; ride.centerRequest++; } sync(); if (motion.needsAsk && !motion.granted && navigator.userActivation?.isActive !== false) askMotion(); if (ride.fix) onFix(ride.fix); }
 async function load(record) {
   const points = await ride.pointsOf(record.id), pois = await Tracks.pois(record.id);
@@ -249,19 +283,19 @@ async function load(record) {
 function changeVia(next, past = [...viaPast, ride.via]) { const t = ride.planTarget; if (!t) return; if (t.name === DRAWN && !next.length) return ride.cancelPlan(); ride.planTo(t.name === DRAWN ? endOf(next) : t.pos, t.name, next); viaPast = past; }
 async function compute(from, to, via) {
   const legal = ride.legalRoutes, wanted = forced && forced[0].lat === to.lat && forced[0].lon === to.lon ? forced[1] : null;
-  try { const route = await ask('route', { from: flat(from), to: flat(to), via: via.map(s => s.map(flat)), ...await roadsFor([from, to], wanted) }); return route ? [route, ''] : [null, legal ? 'Nie znalazłem legalnej drogi do tego punktu. Możesz wybrać „Dowolnie”.' : 'Na mapie nie ma drogi do tego punktu.']; }
+  try { const route = await ask('route', { from: flat(from), to: flat(to), via: via.map(s => s.map(flat)), ...await roadsFor([from, to], wanted) }); if (route && !via.some(s => s.length < 2)) { route.points = unhook(route.points, 3, 60); route.lengthM = lineLength(route.points); } return route ? [route, ''] : [null, legal ? 'Nie znalazłem legalnej drogi do tego punktu. Możesz wybrać „Dowolnie”.' : 'Na mapie nie ma drogi do tego punktu.']; }
   catch (e) { return [null, e.message || 'Nie udało się policzyć trasy.']; }
 }
 /** Drogi, których nie ma na mapie: potwierdzone przez ekipę i przejechane przez użytkownika. */
-async function roadsFor(points, wanted) { return { legal: ride.legalRoutes, lanes: lanePaths(ride.lanes, ride.allowed, wanted), own: await knownRides(points, 30000) }; }
+async function roadsFor(points, wanted, except) { return { legal: ride.legalRoutes, lanes: lanePaths(ride.lanes, ride.allowed, wanted), own: await knownRides(points, 30000, except) }; }
 /** Drogi z przejazdów: własnych oraz ze wspólnej bazy ekipy. */
-async function knownRides(around, reach) { return [...await ownRides(around, reach), ...rideBase.lines().filter(l => around.some(p => l.points.some(q => distanceMeters(p, q) <= reach)))]; }
+async function knownRides(around, reach, except) { return [...await ownRides(around, reach, except), ...rideBase.lines().filter(l => around.some(p => l.points.some(q => distanceMeters(p, q) <= reach)))]; }
 /** Trasy z okolicy potwierdzone przez użytkownika i, o ile tego nie wyłączył, przejechane. */
-async function ownRides(around, reach) {
+async function ownRides(around, reach, except) {
   const out = [];
-  for (const r of Tracks.records()) if (r.status === CONFIRMED || settings.ownRides && isRidden(r)) {
+  for (const r of Tracks.records()) if (r.id !== except && (r.status === CONFIRMED || settings.ownRides && isRidden(r))) {
     const o = Tracks.meta(r.id); if (o?.startLat != null && around.every(p => distanceMeters(p, { lat: o.startLat, lon: o.startLon }) > reach + (r.distanceKm || 0) * 1000)) continue;
-    if (!own.has(r.id)) own.set(r.id, await riddenLines(r.id)); own.get(r.id).forEach((l, i) => out.push({ id: `${r.id}:${i}`, points: l }));
+    if (!own.has(r.id)) own.set(r.id, await riddenLines(r.id)); own.get(r.id).forEach((l, i) => out.push({ id: `${r.id}:${i}`, points: l, approved: r.status === CONFIRMED }));
   }
   return out;
 }
@@ -295,7 +329,7 @@ function rerouteIfLost(session, status, f) {
 let ownKey = '';
 async function updateOwn(p) {
   const any = settings.ownRides || rideBase.on || Tracks.records().some(r => r.status === CONFIRMED), key = any ? `${settings.ownRides}:${rideBase.lines().length}:${Math.round(p.lat * 20)}:${Math.round(p.lon * 13)}` : 'off'; if (key === ownKey) return; ownKey = key;
-  const lines = any ? (await knownRides([p], 15000)).map(o => o.points) : []; if (key === ownKey) { ride.ridden = lines; changed(); }
+  const lines = any ? await knownRides([p], 15000) : []; if (key === ownKey) { ride.ridden = lines.filter(o => !o.approved).map(o => o.points); ride.approved = lines.filter(o => o.approved).map(o => o.points); changed(); }
 }
 async function updateNearby() {
   const p = ride.fix?.pos; if (!p || !ride.active) return; updateOwn(p);

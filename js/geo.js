@@ -1,5 +1,6 @@
 // Geometria śladu, nawigacja, punkty pośrednie, drogi ekipy, poprawianie śladu i pomiar prób.
 // Odpowiednik: RouteNavigation.kt, Via.kt, gta/Lanes.kt, gta/Redraw.kt, gta/RunTracker.kt
+import { simplify } from './router.js';
 
 export const EARTH = 6371000;
 export const rad = d => d * Math.PI / 180;
@@ -202,6 +203,106 @@ export function addStroke(from, via, to, stroke, reach, exact = false) {
   const last = rest.length ? rest[rest.length - 1] : [from], end = last[last.length - 1];
   return [...rest, distanceMeters(end, s[0]) <= distanceMeters(end, s[s.length - 1]) ? s : [...s].reverse()];
 }
+const measured = line => { const along = [0]; for (let i = 1; i < line.length; i++) along.push(along[i - 1] + distanceMeters(line[i - 1], line[i])); return along; };
+const pointAt = (line, along, x) => { let i = 1; while (i < line.length - 1 && along[i] < x) i++; const k = clamp((x - along[i - 1]) / (along[i] - along[i - 1] || 1), 0, 1), p = line[i - 1], q = line[i]; return pos(p.lat + (q.lat - p.lat) * k, p.lon + (q.lon - p.lon) * k); };
+const slice = (line, along, from, to) => [pointAt(line, along, from), ...line.filter((p, i) => along[i] > from + .01 && along[i] < to - .01), pointAt(line, along, to)];
+/** Usuwa haczyki: miejsca, w których linia po najwyżej limit metrach wraca na touch metrów od siebie. */
+export function unhook(line, touch, limit) {
+  const l = everyMeters(line, 5), out = []; let hooks = false;
+  for (let i = 0; i < l.length;) { let length = 0, back = 0; out.push(l[i]); for (let j = i + 1; j < l.length; j++) { length += distanceMeters(l[j - 1], l[j]); if (length > limit) break; if (length > touch * 4 && distanceMeters(l[i], l[j]) <= touch) back = j; } if (back) hooks = true; i = back || i + 1; }
+  return hooks && out.length > 1 ? out : line;
+}
+/** Wygładza linię w skali width metrów; początek i koniec zostają na miejscu. */
+export function soften(line, width) {
+  const step = Math.max(1, width / 2), t = thin(line, step), last = line[line.length - 1]; if (t[t.length - 1] !== last) t.push(last); const l = everyMeters(t, step), n = l.length - 1; if (n < 2) return line;
+  return l.map((p, i) => { const k = Math.min(i, n - i, 5); let lat = 0, lon = 0, sum = 0; for (let j = -k; j <= k; j++) { const w = Math.exp(-j * j / 8), q = l[i + j]; lat += q.lat * w; lon += q.lon * w; sum += w; } return k ? pos(lat / sum, lon / sum) : p; });
+}
+/** Kreska palca bez drgań i haczyków. */
+export const cleanStroke = (stroke, reach) => soften(soften(unhook(stroke, reach * .35, reach * 3), reach * .3), reach * .3);
+/** Miejsca ostrych skrętów, licząc drogę od początku linii. */
+export function sharpTurns(g) { const out = []; let last = -99; for (let s = 10; s < g.total - 10; s += 5) if (Math.abs(angleDifference(bearingTo(g.at(s - 10), g.at(s)), bearingTo(g.at(s), g.at(s + 10)))) > 40) { if (s - last > 12) out.push(s); last = s; } return out; }
+/** Tam, gdzie linia przyklejona do dróg przeskakuje między nimi ostrymi zygzakami, a palec ich nie rysował, wraca przebieg kreski. */
+export function straighten(line, stroke, reach) {
+  const drawn = new RouteGeometry(stroke), own = sharpTurns(drawn); let out = line;
+  for (let round = 0, from = 0; round < 40; round++) {
+    const g = new RouteGeometry(out), turns = sharpTurns(g).filter(s => s >= from); let i = 0; while (i < turns.length - 1 && turns[i + 1] - turns[i] > reach * 3) i++;
+    if (i >= turns.length - 1) break; let j = i + 1; while (j < turns.length - 1 && turns[j + 1] - turns[j] <= reach * 3) j++;
+    const along = measured(out), total = along[along.length - 1], low = Math.max(0, turns[i] - reach / 2), high = Math.min(total, turns[j] + reach / 2), a = drawn.match(pointAt(out, along, low))?.along, b = drawn.match(pointAt(out, along, high))?.along;
+    from = turns[j] + 1; if (a == null || b == null || b <= a || b - a > (high - low) * 1.5 + reach || own.filter(s => s > a && s < b).length >= j - i + 1) continue;
+    const s = measured(stroke), first = Math.max(0, low - reach), last = Math.min(total, high + reach), middle = soften([...slice(out, along, first, low), ...slice(stroke, s, Math.min(a + reach / 4, (a + b) / 2), Math.max(b - reach / 4, (a + b) / 2)), ...slice(out, along, high, last)], reach * .3);
+    out = [...out.filter((p, k) => along[k] < first), ...middle, ...out.filter((p, k) => along[k] > last)]; from = first + lineLength(middle);
+  }
+  return out;
+}
+/** Łączy dwie linie łagodnym przejściem zamiast skoku w bok. */
+function blend(a, b, reach) {
+  const gap = distanceMeters(a[a.length - 1], b[0]); if (gap < 1) return [...a, ...b];
+  const x = measured(a), y = measured(b), m = x[x.length - 1], cutA = Math.max(0, m - reach), cutB = Math.min(y[y.length - 1], reach);
+  const joint = soften(unhook([...slice(a, x, cutA, m), ...slice(b, y, 0, cutB)], Math.min(gap, reach * .35), reach * 3), Math.min(gap, reach * .3));
+  return [...a.filter((p, i) => x[i] < cutA), ...joint, ...b.filter((p, i) => y[i] > cutB)];
+}
+/** Uchwyty do poprawiania linii punktami: na zakrętach i co kawałek prostej; reach to 28 pikseli w metrach. */
+export function handles(line, reach) {
+  if (line.length < 2) return []; const along = measured(line), total = along[along.length - 1], keep = new Set(simplify(line, reach * .35)), out = [0], gap = reach * 1.6; if (total < 1) return [];
+  line.forEach((p, i) => { if (keep.has(p) && along[i] - out[out.length - 1] >= gap && total - along[i] >= gap) out.push(along[i]); }); out.push(total);
+  return out.flatMap((u, i) => { if (!i) return [u]; const from = out[i - 1], n = Math.ceil((u - from) / (reach * 5)); return Array.from({ length: n }, (_, k) => from + (u - from) * (k + 1) / n); }).map(u => ({ along: u, pos: pointAt(line, along, u) }));
+}
+/** Przesuwa uchwyt i do p albo, gdy p to null, usuwa go i prostuje linię między sąsiadami. */
+export function bend(line, marks, i, p, reach) {
+  const along = measured(line), total = along[along.length - 1], a = marks[i - 1], b = marks[i + 1]; if (!p && marks.length < 3) return line;
+  const low = a ? Math.max(0, a.along - reach) : 0, high = b ? Math.min(total, b.along + reach) : total;
+  const middle = [...a ? slice(line, along, low, a.along) : [], ...p ? [p] : [], ...b ? slice(line, along, b.along, high) : []];
+  return [...line.filter((q, k) => a && along[k] < low - .01), ...soften(middle, reach * .25), ...line.filter((q, k) => b && along[k] > high + .01)].map(q => pos(q.lat, q.lon));
+}
+/**
+ * Poprawia kreską trasę, którą widać na mapie: fragment między początkiem a końcem kreski znika, a kreska wchodzi na jego miejsce.
+ * Zwraca nowe odcinki albo null, gdy kreska nigdzie nie dotyka trasy. free: cel wyznacza koniec trasy; open: początek też można przesunąć.
+ */
+export function mergeStroke(route, via, stroke, reach, { free = false, open = false, exact = false } = {}) {
+  let s = exact ? stroke : thin(stroke, Math.max(3, reach / 6)); if (s.length < 2 || route.length < 2) return null;
+  const along = measured(route), total = along[along.length - 1], length = lineLength(s), near = reach * 1.5, limit = Math.max(near, length * .35), end = l => l[l.length - 1], byAway = l => minBy(l, x => x.away);
+  // Z miejsc, przez które trasa przechodzi kilka razy, liczą się tylko te prawie tak bliskie jak najbliższe.
+  const touch = p => { const best = byAway(spotsOn(route, along, p, limit)); return best ? spotsOn(route, along, p, Math.min(limit, best.away + reach / 2)) : []; };
+  const starts = touch(s[0]), ends = touch(end(s)); if (!starts.length && !ends.length) return null;
+  let a = null, b = null;
+  if (starts.length && ends.length) {
+    [a, b] = minBy(starts.flatMap(x => ends.map(y => [x, y])), ([x, y]) => Math.abs(Math.abs(y.along - x.along) - length) + x.away + y.away + (y.along < x.along ? .5 : 0));
+    // Krótka kreska prowadząca w bok ma blisko trasy oba końce, ale styka się z nią tylko jednym.
+    if (Math.abs(b.along - a.along) < length * .3 && Math.max(a.away, b.away) > length * .5) if (a.away > b.away) a = null; else b = null;
+  } else if (starts.length) a = byAway(starts); else b = byAway(ends);
+  let from, to;
+  if (a && b) { if (a.along > b.along) { s = [...s].reverse(); [a, b] = [b, a]; } from = a.along; to = b.along; }
+  else {
+    const t = (a || b).along, far = byAway(spotsOn(route, along, a ? end(s) : s[0], Infinity)).along;
+    if (free && t >= total - near) { if (b) s = [...s].reverse(); from = t; to = total; }
+    else if (open && t <= near) { if (a) s = [...s].reverse(); from = 0; to = t; }
+    else if (a) { from = t; to = free ? total : Math.max(t, far); } else { from = open ? 0 : Math.min(t, far); to = t; }
+  }
+  // Na pętli kreska może prowadzić przez start: zostaje wtedy reszta okrążenia, a nie ten krótki kawałek.
+  if (a && b && distanceMeters(route[0], end(route)) <= 50 && Math.abs(total - to + from - length) < Math.abs(to - from - length)) {
+    const kept = route.filter((p, i) => along[i] > from && along[i] < to); return open && kept.length > 1 ? [[...kept, ...[...s].reverse(), kept[0]]] : null;
+  }
+  const at = x => pointAt(route, along, x), side = (x, p) => distanceMeters(at(x), p);
+  // Zjazd z trasy na kreskę i powrót idą na ukos, a nie pod kątem prostym.
+  const joinA = from > 0 && side(from, s[0]) <= near, joinB = to < total && side(to, end(s)) <= near;
+  if (joinA) from = Math.max(0, from - side(from, s[0])); if (joinB) to = Math.min(total, to + side(to, end(s)));
+  const before = [], after = []; let last = 0;
+  for (const v of via) {
+    const place = (p, low, want) => { const l = spotsOn(route, along, p, 40).filter(x => x.along >= low - 5); return (l.length ? minBy(l, x => Math.abs(x.along - want) * .05 + x.away) : byAway(spotsOn(route, along, p, Infinity))).along; };
+    const u = place(v[0], last, last); if (v.length < 2) { if (u < from) before.push(v); else if (u > to) after.push(v); last = u; continue; }
+    const size = lineLength(v), w = Math.max(u, place(end(v), u, u + size)), head = [], tail = []; let done = 0; last = w;
+    v.forEach((p, i) => { if (i) done += distanceMeters(v[i - 1], p); const x = u + (size ? done / size : 0) * (w - u); if (x < from) head.push(p); else if (x > to) tail.push(p); });
+    if (head.length && w > from) head.push(at(from)); if (tail.length && u < to) tail.unshift(at(to));
+    if (head.length > 1 && lineLength(head) >= 10) before.push(head); if (tail.length > 1 && lineLength(tail) >= 10) after.push(tail);
+  }
+  // Stykające się kawałki tworzą jeden odcinek, żeby planer nie dokładał między nimi własnej drogi.
+  const touching = (p, q) => distanceMeters(p, q) <= near * 1.5;
+  if (before.length && end(before).length > 1 && touching(end(end(before)), s[0])) s = blend(before.pop(), s, reach); else if (joinA) s = blend([at(Math.max(0, from - reach)), at(from)], s, reach);
+  if (after.length && after[0].length > 1 && touching(end(s), after[0][0])) s = blend(s, after.shift(), reach); else if (joinB) s = blend(s, [at(to), at(Math.min(total, to + reach))], reach);
+  return [...before, s, ...after];
+}
+/** Największa odległość punktów linii od drugiej linii. */
+export const farthest = (line, other) => { const g = new RouteGeometry(other); return Math.max(...line.map(p => g.match(p)?.distance ?? Infinity)); };
 /** Przejechany ślad pocięty w miejscach bez GPS, bez drgań z postoju; tylko taki nadaje się na drogę dla planera. */
 export function riddenPieces(points) {
   const out = []; let part = [];

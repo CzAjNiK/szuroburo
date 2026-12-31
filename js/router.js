@@ -212,8 +212,10 @@ export class TerrainRouter {
     const shape = new RouteGeometry(stroke), step = clamp(reach / 2, 12, 60), n = Math.max(1, Math.ceil(shape.total / step)); if (shape.total < 5) return stroke;
     const gap = shape.total / n, limit = gap * 2 + reach * 2 + 50, layers = [];
     for (let i = 0; i <= n; i++) {
-      const p = shape.at(gap * i), x = this.x(p.lon), y = this.y(p.lat);
-      const roads = this.roadsNear(x, y, reach).map(c => ({ ...c, fit: c.d + (c.e.green ? 0 : reach * .35) + (this.legal && c.e.banned && !c.e.own ? reach * .2 : 0) })).sort((a, b) => a.fit - b.fit).slice(0, 8);
+      const p = shape.at(gap * i), x = this.x(p.lon), y = this.y(p.lat), q = shape.at(Math.max(0, gap * (i - 1))), r = shape.at(Math.min(shape.total, gap * (i + 1))), vx = this.x(r.lon) - this.x(q.lon), vy = this.y(r.lat) - this.y(q.lat);
+      // Droga biegnąca w poprzek kreski nie może jej ściągnąć w bok.
+      const across = e => { const ex = this.xs[e.b] - this.xs[e.a], ey = this.ys[e.b] - this.ys[e.a]; return (vx * ey - vy * ex) ** 2 / ((vx * vx + vy * vy) * (ex * ex + ey * ey) || 1); };
+      const roads = this.roadsNear(x, y, reach).map(c => ({ ...c, fit: c.d + across(c.e) * reach * .5 + (c.e.green ? 0 : reach * .35) + (this.legal && c.e.banned && !c.e.own ? reach * .2 : 0) })).sort((a, b) => a.fit - b.fit).slice(0, 8);
       const layer = [...roads, { e: null, x, y, fit: reach * 1.1 }].map(c => ({ ...c, cost: Infinity, from: null, path: null })), before = layers[i - 1];
       if (!before) for (const c of layer) c.cost = c.fit;
       else for (const b of before) {

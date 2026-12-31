@@ -272,6 +272,7 @@ export class Attempt {
     if (!fix) return say('center', 0, 'Czekam na GPS', this.place.name);
     if (fix.accuracy > 25) return say('center', 0, 'Za słaby GPS', 'Potrzebna dokładność do 25 m', true);
     const target = this.tracker.target, arrow = angleDifference(heading ?? 0, bearingTo(fix.pos, target)), away = distanceMeters(fix.pos, target);
+    if (this.phase === RunPhase.TO_START && this.tracker.pastStart(fix.pos)) return say('navigation', arrow, 'Cofnij się przed start', 'Stoisz za linią, a czas rusza dopiero po jej przejechaniu', true);
     if (this.phase === RunPhase.TO_START) return say('navigation', arrow, `Do startu ${distanceLabel(away)}`, climb ? 'Podjedź na dół, zaliczanie włączy się samo' : 'Czas ruszy po przejechaniu linii startu');
     if (this.missed != null) return say('navigation', arrow, 'Ominięty fragment', `Wróć ${distanceLabel(away)} do śladu`, true);
     return say('navigation', arrow, climb ? 'Jedź na szczyt' : 'Jedziesz na czas', 'Do końca trzymaj się śladu');

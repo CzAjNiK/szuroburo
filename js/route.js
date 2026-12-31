@@ -104,8 +104,10 @@ const DraftPanel = () => html`<${PanelHead} badge=${ride.draft} title=${`Nowe mi
 const awayText = d => d < 25 ? 'jesteś na trasie' : `${distanceLabel(d)} od Ciebie`;
 /** Szlak ekipy dotknięty na mapie. */
 function TrailPanel({ trail, onClose, onDetails }) {
+  const type = PLACE[trail.place.type], challenge = crew.userId && (type.timed || type.id === 'climb');
   const line = useMemo(() => new RouteGeometry(trail.line), [trail]), own = useMemo(() => ride.nearby.find(n => sameTrail(n.points, trail.line)), [trail, ride.nearby]), m = ride.fix && line.match(ride.fix.pos), p = trail.place;
   return html`<${PanelHead} badge=${p.type} title=${p.name} detail=${[PLACE[p.type].label, distanceLabel(line.total), m && awayText(m.distance)].filter(Boolean).join(' • ')} close="Odznacz szlak" onClose=${onClose}/>
+    ${challenge && html`<${Btn} class="wide" icon=${type.timed ? 'timer' : 'flag'} onClick=${() => ride.startRun(crew.userId, trail)}>${type.timed ? 'Jedź i startuj' : 'Jedź spróbować'}<//>`}
     <div class="row two">${own ? html`<${Btn} icon="navigation" onClick=${() => ride.join(own)}>Dołącz do trasy<//>` : html`<${Btn} icon="navigation" onClick=${() => ride.planTo(p.start, p.name)}>Prowadź na start<//>`}<${Btn} kind="outline" onClick=${onDetails}>Szczegóły<//></div>`;
 }
 /** Wczytana trasa albo podpowiedź, jak ją wybrać; aplikacja sama niczego nie podstawia. */

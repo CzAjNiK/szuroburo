@@ -169,6 +169,11 @@ export const ride = {
     const points = await ride.pointsOf(record.id); if (!new RouteGeometry(points).navigable) return toast('Ślad jest za krótki');
     ride.cancelPlan(); ride.stopNavigation(); await load(record); ride.attempt = new Attempt(userId, place, points, limit, ownBest); begin();
   },
+  /** Próba prosto ze szlaku na mapie; ślad jest już w telefonie. */
+  startRun(userId, { place, line }) {
+    if (!new RouteGeometry(line).navigable) return toast('Ślad jest za krótki');
+    ride.cancelPlan(); ride.stopNavigation(); ride.unload(); ride.attempt = new Attempt(userId, place, line, LIMITS[PLACE[place.type].timed ? 0 : 3], place.laps.find(l => l.userId === userId)?.ms ?? null); begin();
+  },
   startPin(pos, name) { ride.cancelPlan(); ride.stopNavigation(); ride.unload(); ride.pin = { pos, name }; store.set({ pinName: name, pinLat: String(pos.lat), pinLon: String(pos.lon) }); begin(); },
 
   planTo(pos, name, through = [], fit = false) {

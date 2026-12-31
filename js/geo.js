@@ -428,6 +428,8 @@ export class RunTracker {
   }
   get progress() { return this.phase === RunPhase.DONE ? 1 : this.phase === RunPhase.TO_START ? 0 : (this.next + 1) / (this.checkpoints.length + 1); }
   get target() { return this.phase !== RunPhase.RUNNING ? this.start : this.next < this.checkpoints.length ? this.geometry.at(this.checkpoints[this.next]) : this.end; }
+  /** Czy kierowca stoi tuż za linią startu; ruszając stamtąd, już jej nie przetnie. */
+  pastStart(p) { return this.timed && distanceMeters(p, this.start) < 30 && local(p, this.start, this.startBearing)[0] >= 0; }
   /** Zwraca null albo {type: 'started'|'finished'|'rejected', ms, at, reason}. */
   update(p, time, accuracy) {
     if (this.phase === RunPhase.DONE || accuracy > MAX_ACCURACY || time <= this.lastTime) return null;

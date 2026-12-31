@@ -2,8 +2,8 @@
 import { html, useState, useEffect, useLayoutEffect, useRef, useApp, Icon, Btn, Field, Confirm, EmptyState, Progress, SectionHeader } from './ui.js';
 import { Files, uuid } from './db.js';
 import { changed } from './settings.js';
-import { configured, account, api, CHAT_CACHE } from './community.js';
-import { crew, LOADING } from './crew.js';
+import { configured, account, api, mayChat, isGuest, CHAT_CACHE } from './community.js';
+import { crew, LOADING, READY } from './crew.js';
 import { Face } from './places.js';
 import { push, PushHint } from './push.js';
 
@@ -11,7 +11,9 @@ export const MAX_MESSAGE = 1000;
 let owner = '', crewId = null, running = null, epoch = 0, draftId = null, read = '';
 export const chat = {
   /** Od najstarszej: {id, body, at, author, nick}. */
-  list: [], error: '', /** Czy wiadomo już, że konto należy do ekipy: null oznacza, że jeszcze nie. */ member: null, loaded: false, sending: false,
+  list: [], error: '', /** Czy wiadomo już, że konto należy do ekipy: null oznacza, że jeszcze nie. */ member: null, /** Ranga bez czatu: 'child', 'parent' albo 'viewer'. */ denied: '', loaded: false, sending: false,
+  /** Czy pokazywać czat; zanim znamy rangę, decyduje ostatnia odpowiedź serwera. */
+  get open() { return crew.state === READY ? crew.mayChat : !chat.denied; },
   get user() { return account.stored()?.userId ?? null; },
   get unread() { const me = chat.user; return me ? chat.list.filter(m => m.at > read && m.author !== me).length : 0; },
   /** Pobiera nowe wiadomości; [full] pobiera całą historię, żeby zniknęły usunięte. */
@@ -27,26 +29,27 @@ export const chat = {
     if (draftId?.body !== body) draftId = { id: uuid(), body };
     chat.sending = true; chat.error = ''; changed();
     try { await account.with(s => api.addMessage(s, crewId, draftId.id, body)); }
-    catch (e) { if (e.status !== 409) { chat.error = e.code === '42501' ? 'Nie należysz już do tej ekipy.' : e.message; return false; } }
+    catch (e) { if (e.status !== 409) { chat.error = e.code === '42501' ? 'Nie masz już dostępu do tego czatu.' : e.message; if (e.code === '42501') chat.sync(true); return false; } }
     finally { chat.sending = false; changed(); }
     const { id } = draftId; account.with(s => api.notifyCrew(s, id)).catch(() => { });
     draftId = null; await running; await chat.sync(); return true;
   },
   async remove(m) { try { await account.with(s => api.deleteMessage(s, m.id)); chat.list = chat.list.filter(x => x.id !== m.id); keep(); } catch (e) { chat.error = e.message; } changed(); await running; chat.sync(true); }
 };
-function reset() { epoch++; owner = ''; crewId = null; read = ''; draftId = null; chat.list = []; chat.member = null; chat.loaded = false; }
+function reset() { epoch++; owner = ''; crewId = null; read = ''; draftId = null; chat.list = []; chat.member = null; chat.denied = ''; chat.loaded = false; }
 const keep = () => owner && Files.put(CHAT_CACHE, { owner, read, list: chat.list }).catch(() => { });
 async function exchange(full) {
   const user = chat.user; if (!user) { reset(); return; }
   if (!owner.startsWith(user + ':')) {
-    reset(); const o = (await Files.get(CHAT_CACHE).catch(() => null))?.data;
+    const denied = chat.denied; reset(); chat.denied = denied; const o = (await Files.get(CHAT_CACHE).catch(() => null))?.data;
     if (o?.owner?.startsWith(user + ':')) { owner = o.owner; crewId = owner.slice(user.length + 1); read = o.read || ''; chat.list = o.list; chat.member = true; changed(); } full = true;
   }
   const turn = epoch;
   if (full) {
     const c = await account.with(api.crew); if (turn !== epoch) return;
     if (!c) { reset(); chat.member = false; await Files.remove(CHAT_CACHE); return; }
-    if (c.id !== crewId) { read = ''; chat.list = []; } crewId = c.id; owner = `${user}:${c.id}`; chat.member = true;
+    crew.learn(c, user); const own = c.members.find(m => m.userId === user); if (own && !mayChat(own)) { reset(); chat.member = false; chat.denied = own.role; await Files.remove(CHAT_CACHE); return; }
+    if (c.id !== crewId) { read = ''; chat.list = []; } chat.denied = ''; crewId = c.id; owner = `${user}:${c.id}`; chat.member = true;
   }
   if (!crewId) return;
   const last = full ? null : chat.list[chat.list.length - 1]?.at, fresh = await account.with(s => api.messages(s, crewId, last)); if (turn !== epoch || chat.user !== user) return;
@@ -66,6 +69,8 @@ export function ChatScreen({ onAccount }) {
   useEffect(() => { if (!document.hidden) chat.markRead(); });
   useEffect(() => { const f = () => { if (!document.hidden) { push.clear(); chat.sync(); } }, on = e => { if (e.data?.type === 'czat') f(); }; f(); document.addEventListener('visibilitychange', f); navigator.serviceWorker?.addEventListener('message', on); return () => { document.removeEventListener('visibilitychange', f); navigator.serviceWorker?.removeEventListener('message', on); }; }, []);
   const send = async () => { force.current = true; if (await chat.send(text)) setText(t => t === text ? '' : t); };
+  const denied = me && (crew.state === READY && !crew.mayChat ? crew.role : chat.denied);
+  if (denied) return html`<${SectionHeader} title="Czat ekipy" subtitle="Rozmowa tylko dla jeżdżących"/><${EmptyState} icon="chat" title="Czat jest wyłączony" detail=${isGuest(denied) ? 'Rodzic i Widz oglądają mapę ekipy, ale bez czatu.' : 'Admin ekipy może go włączyć na Twoim koncie.'}/>`;
   if (!me || chat.member === false) return html`<${SectionHeader} title="Czat ekipy" subtitle="Rozmowa tylko dla ekipy"/><${EmptyState} icon="chat" title=${me ? 'Najpierw dołącz do ekipy' : 'Zaloguj się na konto ekipy'} detail="Czat widzą tylko osoby z Twojej ekipy."/><${Btn} class="wide" onClick=${onAccount}>Konto ekipy<//>`;
   return html`<${SectionHeader} title="Czat ekipy" subtitle="Wiadomości znikają po 30 dniach"/>${!chat.loaded && !chat.list.length && html`<${Progress}/>`}
     <div class="chat">${chat.loaded && !chat.error && !chat.list.length && html`<${EmptyState} icon="chat" title="Cisza w ekipie" detail="Napisz pierwszą wiadomość."/>`}

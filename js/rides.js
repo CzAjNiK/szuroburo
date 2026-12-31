@@ -4,7 +4,7 @@ import { Tracks } from './tracks.js';
 import { changed } from './settings.js';
 import { lineLength, riddenPieces, freshRuns, shareable, slackMeters, followRide } from './geo.js';
 import { simplify } from './router.js';
-import { configured, account, api, RIDES_CACHE } from './community.js';
+import { isGuest, configured, account, api, RIDES_CACHE } from './community.js';
 
 /** Status śladu zapamiętanego w nawigacji: jest drogą dla planera, ale nie ma go na liście tras. LIVE oznacza jeszcze niedomknięty. */
 export const MEMORY = 'memory', LIVE = 'memorizing';
@@ -65,6 +65,8 @@ function show(o) { const mine = new Set(Object.values(box.get('sent', {})).flatM
 async function exchange() {
   const user = account.stored()?.userId; if (!user && !box.has('on')) return; if (!user) throw new Error('Zaloguj się w „Konto ekipy”, aby korzystać ze wspólnej bazy.');
   const crew = await account.with(api.crew); if (!crew && !box.has('on')) return; if (!crew) throw new Error('Dołącz do ekipy, aby korzystać ze wspólnej bazy.');
+  // Rodzic i Widz nie korzystają z bazy, bo pokazuje, którędy ekipa jeździ.
+  if (isGuest(crew.members.find(m => m.userId === user)?.role)) { await Files.remove(RIDES_CACHE); show(null); return; }
   const owner = `${user}:${crew.id}`, sent = saved(owner), save = () => box.set({ owner, sent }), here = new Set(Tracks.records().map(r => r.id));
   // Przejazd usunięty z telefonu znika też z bazy.
   for (const [id, x] of Object.entries(sent)) if (!here.has(id)) { if (x.ids.length) await account.with(s => api.forgetRides(s, x.ids)); delete sent[id]; save(); }

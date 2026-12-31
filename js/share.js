@@ -1,7 +1,7 @@
 // Pozycja na mapie ekipy: wysyłana po włączeniu albo po wejściu w GTA MODE, gdy osoba przyjęła ostrzeżenie, i tylko do wybranej godziny. Odpowiednik: Share.kt
 import { html, useState, useEffect, useApp, Btn, Sheet, Radio, Switch, Dialog, MapButton } from './ui.js';
 import { changed, toast, distanceLabel } from './settings.js';
-import { configured, account, api, sharing, autoSharing, bikes, bikeLabel, SIGNED_OUT } from './community.js';
+import { configured, account, api, sharing, autoSharing, bikes, bikeLabel, roleLabel, isGuest, SIGNED_OUT } from './community.js';
 import { distanceMeters } from './geo.js';
 import { brandAccent } from './garage.js';
 import { ride } from './ride.js';
@@ -80,7 +80,7 @@ async function send(s, fix, now) {
     await account.with(x => api.sharePosition(x, fix, heading, Math.max(0, Math.round((Date.now() - fix.time) / 1000)), Math.round((s.until - Date.now()) / 1000)));
     if (share.on) { last = { time: fix.time, pos: fix.pos, at: now }; share.error = ''; }
   } catch (e) {
-    if (e.code === 'no_crew' || e.code === SIGNED_OUT || e.status === 404) { sharing.set(null); last = null; ride.sync(); toast(e.code === 'no_crew' ? 'Nie należysz do ekipy, więc pozycja nie jest udostępniana.' : e.message, true); }
+    if (e.code === 'no_crew' || e.code === 'guest' || e.code === SIGNED_OUT || e.status === 404) { sharing.set(null); last = null; ride.sync(); toast(e.code === 'no_crew' ? 'Nie należysz do ekipy, więc pozycja nie jest udostępniana.' : e.message, true); }
     else share.error = e.message;
   }
   changed();
@@ -116,14 +116,14 @@ export const crewMarks = list => list.map(p => { const age = Date.now() - p.at, 
 export function useCrewPeople() { useEffect(() => share.watch(), []); return share.people; }
 /** Stale widoczny znak, że ekipa widzi pozycję. */
 export function SharePill() { useApp(); return share.on && html`<div class="pill sharing" role="status"><i class=${`dot ${last && !share.error ? 'good' : 'soon'}`}/><span>${share.text}</span><button type="button" onClick=${() => share.end()}>Zakończ</button></div>`; }
-export const ShareButton = ({ onClick }) => configured && html`<${MapButton} icon="person" label=${share.on ? 'Udostępniasz pozycję ekipie' : 'Pokaż mnie ekipie'} active=${share.on} onClick=${onClick}/>`;
+export const ShareButton = ({ onClick }) => configured && html`<${MapButton} icon="person" label=${crew.guest ? 'Kogo widzę na mapie' : share.on ? 'Udostępniasz pozycję ekipie' : 'Pokaż mnie ekipie'} active=${share.on} onClick=${onClick}/>`;
 
 /** Po wejściu w GTA MODE: za pierwszym razem ostrzeżenie, a po jego przyjęciu samo włączenie. Przed odpowiedzią nic nie jest wysyłane. */
 export function AutoShare() {
-  const [ask, setAsk] = useState(false), ready = crew.state === READY;
+  const [ask, setAsk] = useState(false), ready = crew.state === READY && !crew.guest;
   const begin = () => { share.start(AUTO_HOURS); toast(`Udostępniasz pozycję ekipie do ${clock(share.until)}`, true); };
   useEffect(() => { if (!configured || !ready || sharing.get()) return; const step = autoStep(autoSharing.get(), account.stored()?.userId, Date.now()); if (step === 'ask') setAsk(true); else if (step === 'start') begin(); }, [ready]);
-  return ask && html`<${Dialog} title="Ekipa zobaczy, gdzie jesteś" onDismiss=${() => setAsk(false)} actions=${html`<${Btn} kind="text" onClick=${() => { setAsk(false); auto.set(false); }}>Nie udostępniaj<//><${Btn} onClick=${() => { setAsk(false); auto.set(true); if (!share.on) begin(); }}>Udostępniaj<//>`}><p>Po każdym wejściu w GTA MODE Twoja pozycja będzie widoczna na mapie dla całej ekipy przez 3 godziny, także pod domem. Serwer trzyma tylko ostatnie miejsce, bez przebytej drogi.</p><p>W każdej chwili przerwiesz to przyciskiem „Zakończ” na mapie, a na stałe wyłączysz pod ikoną osoby.</p>${isIos && html`<p class="small muted">iPhone wysyła pozycję tylko przy włączonym ekranie i otwartej aplikacji.</p>`}<//>`;
+  return ask && html`<${Dialog} title="Ekipa zobaczy, gdzie jesteś" onDismiss=${() => setAsk(false)} actions=${html`<${Btn} kind="text" onClick=${() => { setAsk(false); auto.set(false); }}>Nie udostępniaj<//><${Btn} onClick=${() => { setAsk(false); auto.set(true); if (!share.on) begin(); }}>Udostępniaj<//>`}><p>Po każdym wejściu w GTA MODE Twoja pozycja będzie widoczna na mapie dla całej ekipy przez 3 godziny, także pod domem. Rodzic i Widz zobaczą ją tylko za Twoją osobną zgodą. Serwer trzyma tylko ostatnie miejsce, bez przebytej drogi.</p><p>W każdej chwili przerwiesz to przyciskiem „Zakończ” na mapie, a na stałe wyłączysz pod ikoną osoby.</p>${isIos && html`<p class="small muted">iPhone wysyła pozycję tylko przy włączonym ekranie i otwartej aplikacji.</p>`}<//>`;
 }
 
 /** Stan osoby jednym wierszem; zielona kropka oznacza online. */
@@ -132,20 +132,32 @@ const FACES = 4;
 /** Osoby online na dole mapy; dotknięcie otwiera kartę osoby, a licznik pełną listę. Pierwsza jest zawsze własna ikona, z szarą kropką, gdy ekipa Cię nie widzi. */
 export function OnlineFaces({ onPerson, onAll }) {
   useApp(); const list = onlineNow(); if (crew.state !== READY) return null;
-  return html`<div class="online"><div><button type="button" class=${share.on ? '' : 'off'} aria-label=${share.on ? 'Ty: online, ekipa widzi Twoją pozycję' : 'Ty: ekipa Cię nie widzi'} onClick=${onAll}><${Face} id=${crew.userId} nick=${crew.nick} size=${42}/><i/></button>${list.slice(0, FACES).map(([p, s]) => html`<button type="button" class=${s.rides ? 'rides' : ''} key=${p.id} aria-label=${`${p.nick}: ${s.text}`} onClick=${() => onPerson(p)}><${Face} id=${p.id} nick=${p.nick} size=${42}/><i/></button>`)}${list.length > FACES && html`<button type="button" class="more" aria-label="Wszystkie osoby online" onClick=${onAll}>+${list.length - FACES}</button>`}</div></div>`;
+  return html`<div class="online"><div><button type="button" class=${share.on ? '' : 'off'} aria-label=${crew.guest ? 'Ty: tylko oglądasz mapę' : share.on ? 'Ty: online, ekipa widzi Twoją pozycję' : 'Ty: ekipa Cię nie widzi'} onClick=${onAll}><${Face} id=${crew.userId} nick=${crew.nick} size=${42}/><i/></button>${list.slice(0, FACES).map(([p, s]) => html`<button type="button" class=${s.rides ? 'rides' : ''} key=${p.id} aria-label=${`${p.nick}: ${s.text}`} onClick=${() => onPerson(p)}><${Face} id=${p.id} nick=${p.nick} size=${42}/><i/></button>`)}${list.length > FACES && html`<button type="button" class="more" aria-label="Wszystkie osoby online" onClick=${onAll}>+${list.length - FACES}</button>`}</div></div>`;
 }
 
 const PersonRow = ({ p, onClick }) => html`<button type="button" class="choice" onClick=${onClick}><${Face} id=${p.id} nick=${p.nick}/><span class="clip">${p.nick}<small><${Presence} p=${p}/></small></span></button>`;
+/** Zgody na podgląd pozycji: gość widzi, kogo może poprosić, a jeżdżący decyduje osobno o każdym rodzicu i widzu. */
+export function WatchList() {
+  useApp(); const [busy, setBusy] = useState(false), act = async f => { setBusy(true); await crew.people(f); setBusy(false); };
+  useEffect(() => { if (crew.state === READY) crew.people(); else if (crew.state === LOADING) crew.open(); }, [crew.state]);
+  if (crew.state !== READY) return null; const list = crew.members.filter(m => m.userId !== crew.userId && isGuest(m.role) !== crew.guest);
+  const row = (m, detail, action) => html`<div class="row wrap" key=${m.userId}><${Face} id=${m.userId} nick=${m.nick}/><span class="grow">${m.nick}<small class="muted">${detail}</small></span>${action}</div>`, error = crew.watchError && html`<p class="late">${crew.watchError}</p>`;
+  if (crew.guest) return html`<b class="title">Kogo widzisz na mapie</b><p class="small muted">Poproś osobę o zgodę. Zobaczysz ją, gdy się zgodzi i akurat udostępnia pozycję.</p>${error}${list.map(m => { const w = crew.watch.find(w => w.rider === m.userId); return row(m, !w ? 'Nie widzisz tej osoby' : w.allowed ? 'Zgoda: widzisz, gdy udostępnia pozycję' : w.allowed === null ? 'Prośba czeka na odpowiedź' : 'Nie zgadza się na podgląd', !w && html`<${Btn} kind="tonal" disabled=${busy} onClick=${() => act(s => api.askWatch(s, m.userId))}>Poproś<//>`); })}`;
+  return list.length > 0 && html`<b class="title">Kto może widzieć Twoją pozycję</b><p class="small muted">Jeżdżący z ekipy widzą ją zawsze, gdy ją udostępniasz. Rodzic i Widz tylko za Twoją zgodą, którą w każdej chwili cofniesz.</p>${error}${list.map(m => { const w = crew.watch.find(w => w.guest === m.userId), answer = ok => act(s => api.answerWatch(s, m.userId, ok));
+    return w?.allowed === null ? row(m, `${roleLabel(m.role)} prosi o podgląd Twojej pozycji`, html`<${Btn} disabled=${busy} onClick=${() => answer(true)}>Zezwól<//><${Btn} kind="outline" disabled=${busy} onClick=${() => answer(false)}>Odmów<//>`)
+      : html`<${Switch} key=${m.userId} icon=${html`<${Face} id=${m.userId} nick=${m.nick}/>`} label=${m.nick} detail=${`${roleLabel(m.role)} • ${w?.allowed ? 'widzi Cię, gdy udostępniasz pozycję' : 'nie widzi Twojej pozycji'}`} on=${!!w?.allowed} disabled=${busy} onChange=${answer}/>`; })}`;
+}
 /** Włączanie własnej pozycji i lista osób, które teraz widać. */
 export function ShareSheet({ onDismiss, onPerson }) {
   useApp(); const now = riding(), [hours, setHours] = useState(now ? 0 : 1), people = share.people;
+  if (crew.guest) return html`<${Sheet} onDismiss=${onDismiss} label="Kogo widzisz na mapie"><b class="title">Teraz na mapie: ${people.length}</b>${people.map(p => html`<${PersonRow} key=${p.id} p=${p} onClick=${() => onPerson(p)}/>`)}<hr/><${WatchList}/><p class="small muted">Bez zasięgu widać ostatnie znane miejsce, więc brak ruchu nie musi oznaczać kłopotów, a świeża pozycja nie gwarantuje, że wszystko w porządku.</p><//>`;
   return html`<${Sheet} onDismiss=${onDismiss} label="Pozycje ekipy"><b class="big">Pokaż mnie ekipie</b>${share.on ? html`<p>${share.text}</p><${Btn} class="wide" onClick=${() => share.end()}>Zakończ udostępnianie<//>` : crew.state !== READY ? html`<p class="muted">Najpierw zaloguj się i dołącz do ekipy.</p>` : html`
-      <p class="muted">Cała ekipa zobaczy na mapie, gdzie teraz jesteś, także pod domem. Serwer trzyma tylko ostatnią pozycję, bez przebytej drogi.</p>
+      <p class="muted">Cała ekipa zobaczy na mapie, gdzie teraz jesteś, także pod domem. Rodzic i Widz tylko za Twoją zgodą. Serwer trzyma tylko ostatnią pozycję, bez przebytej drogi.</p>
       <div><${Radio} on=${hours === 1} onClick=${() => setHours(1)} label="Przez 1 godzinę"/><${Radio} on=${hours === 3} onClick=${() => setHours(3)} label="Przez 3 godziny"/>${now && html`<${Radio} on=${hours === 0} onClick=${() => setHours(0)} label="Do końca jazdy" detail="Do zakończenia nagrywania albo nawigacji, najwyżej 8 godzin"/>`}</div>
       <${Btn} class="wide" onClick=${() => { share.start(hours); onDismiss(); }}>Udostępnij pozycję<//>`}
     ${crew.state === READY && html`<${Switch} label="Udostępniaj po wejściu w GTA MODE" detail="Na 3 godziny. Po „Zakończ” włączy się samo najwcześniej za 12 godzin." on=${auto.on} onChange=${v => auto.set(v)}/>`}
     <p class="small muted">${isIos ? 'iPhone wysyła pozycję tylko przy włączonym ekranie i otwartej aplikacji. ' : ''}Bez zasięgu ekipa widzi ostatnie znane miejsce, więc nie traktuj tego jak wezwania pomocy.</p>
-    ${crew.state === READY && html`<hr/><b class="title">Teraz na mapie: ${people.length}</b>${people.map(p => html`<${PersonRow} key=${p.id} p=${p} onClick=${() => onPerson(p)}/>`)}`}<//>`;
+    ${crew.state === READY && html`<hr/><b class="title">Teraz na mapie: ${people.length}</b>${people.map(p => html`<${PersonRow} key=${p.id} p=${p} onClick=${() => onPerson(p)}/>`)}<hr/><${WatchList}/>`}<//>`;
 }
 /** Karta osoby widocznej na mapie; ids to osoby stojące w jednym miejscu. */
 export function PeopleSheet({ ids, onPick, onDismiss, onGuide }) {

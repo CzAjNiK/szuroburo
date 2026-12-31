@@ -19,6 +19,7 @@ const MESSAGES = {
   refresh_token_not_found: 'Sesja wygasła. Zaloguj się ponownie.', refresh_token_already_used: 'Sesja wygasła. Zaloguj się ponownie.', session_not_found: 'Sesja wygasła. Zaloguj się ponownie.',
   group_exists: 'Ekipa już istnieje. Poproś admina o kod zaproszenia.', not_admin: 'Tę zmianę może zrobić tylko admin ekipy.', not_member: 'Nie należysz już do tej ekipy.',
   PGRST202: 'Serwer ekipy nie jest jeszcze przygotowany: uruchom najnowszy plik z supabase/migrations.', PGRST205: 'Serwer ekipy nie jest jeszcze przygotowany: uruchom najnowszy plik z supabase/migrations.',
+  guest: 'Rodzic i Widz tylko oglądają mapę ekipy.', last_admin: 'To jedyny admin. Najpierw daj tę rangę komuś innemu.', no_person: 'Tej osoby nie ma już w ekipie albo ma inną rangę. Odśwież listę.', no_watch: 'Nie da się tego ustawić. Odśwież listę osób.',
   no_result: 'Tego wyniku już nie ma w rankingu.', no_place: 'Tego miejsca już nie ma na mapie.', photo_taken: 'To miejsce ma już zdjęcie.',
   'Bucket not found': 'Serwer nie przyjmuje jeszcze zdjęć: uruchom najnowszy plik z supabase/migrations.', NoSuchBucket: 'Serwer nie przyjmuje jeszcze zdjęć: uruchom najnowszy plik z supabase/migrations.',
   not_completed: 'Ocenić można dopiero po zaliczeniu miejsca.', not_allowed: 'Miejsce może zmienić tylko osoba, która je dodała, albo admin ekipy.', 42501: 'Miejsce może zmienić tylko osoba, która je dodała, albo admin ekipy.',
@@ -71,6 +72,16 @@ export function showFaces(list) { faces.clear(); bikes.clear(); for (const o of 
 /** Ile elementów mapy dodała każda osoba, według ostatnio pobranych danych. */
 export function addedCounts(o) { const n = {}; for (const x of [...o?.places || [], ...o?.routes || [], ...o?.roads || []]) if (x.author_id) n[x.author_id] = (n[x.author_id] || 0) + 1; return n; }
 
+/** Rangi w ekipie: [id, nazwa, opis]. Odpowiednik: Role.kt */
+export const ROLES = [['admin', 'Admin', 'Zmienia rangi, usuwa osoby i cudze miejsca, zaprasza i wydaje aplikację na Androida'], ['member', 'Jeżdżący', 'Widzi ekipę na mapie, dodaje miejsca i pisze na czacie'], ['child', 'Dziecko', 'Jeździ jak reszta ekipy, ale bez czatu, chyba że admin zezwoli'],
+  ['parent', 'Rodzic', 'Obserwuje dziecko lub inną osobę, która się na to zgodzi. Tylko ogląda, bez czatu'], ['viewer', 'Widz', 'Ogląda GTA MODE: miejsca, wyniki i osoby, które się na to zgodzą. Bez czatu']];
+export const roleLabel = id => ROLES.find(r => r[0] === id)?.[1] ?? 'Jeżdżący';
+export const isGuest = role => role === 'parent' || role === 'viewer';
+export const mayChat = m => !isGuest(m.role) && (m.role !== 'child' || m.chat);
+const joining = prefs('join');
+/** Ranga wybrana przy rejestracji; podpowiadana przy wpisywaniu kodu. */
+export const joinRole = { get: () => joining.get('role', 'member'), set: role => joining.set({ role }) };
+
 export const api = {
   /** Zwraca sesję albo null, gdy trzeba najpierw potwierdzić adres kodem z e-maila. */
   signUp: async (email, password, nick, level) => session(await call('POST', 'signup', { email, password, data: { nick, riding_level: level } })),
@@ -89,8 +100,10 @@ export const api = {
   /** Ekipa użytkownika albo null, gdy jeszcze do żadnej nie należy. */
   async crew(s) {
     const own = (await rows(s, `group_members?select=group_id,groups(name)&user_id=eq.${s.userId}&order=joined_at&limit=1`))[0]; if (!own) return null;
-    const members = await rows(s, `group_members?select=user_id,role,profiles(nick,riding_level)&group_id=eq.${own.group_id}&order=joined_at`);
-    return { id: own.group_id, name: own.groups?.name || '', members: members.map(m => ({ userId: m.user_id, nick: m.profiles?.nick?.trim() || 'Rider', level: m.profiles?.riding_level ?? 2, admin: m.role === 'admin' })) };
+    const members = await rows(s, `group_members?select=*,profiles(nick,riding_level)&group_id=eq.${own.group_id}&order=joined_at`);
+    // Prośby i zgody na podgląd pozycji widzą tylko obie strony; starsza baza ich nie ma.
+    const watch = (await optional(rows(s, 'crew_watch?select=guest_id,rider_id,allowed'))).map(w => ({ guest: w.guest_id, rider: w.rider_id, allowed: w.allowed }));
+    return { id: own.group_id, watch, name: own.groups?.name || '', members: members.map(m => ({ userId: m.user_id, nick: m.profiles?.nick?.trim() || 'Rider', level: m.profiles?.riding_level ?? 2, admin: m.role === 'admin', role: m.role, chat: !!m.chat })) };
   },
   /** Avatary własny i ekipy; baza bez tej migracji ma dalej pokazywać mapę. */
   async avatars(s) {
@@ -107,12 +120,19 @@ export const api = {
   /** Link do pobrania APK, ważny 2 minuty; każde pobranie dostaje nowy. */
   async releaseUrl(s, r) { const o = await request('POST', `storage/v1/object/sign/releases/${r.apk_path}`, { expiresIn: 120 }, s.accessToken); return `${BASE}/storage/v1${o.signedURL}&download=${encodeURIComponent(`SzuroBuro-${r.version_name}.apk`)}`; },
   createCrew: (s, name) => rpc(s, 'create_group', { group_name: name }),
-  async joinCrew(s, code) {
-    const status = (await rpc(s, 'join_group', { invite_code: code }))?.status;
+  /** Zwraca nadaną rangę: kod dla gości nie daje innej niż Rodzic albo Widz. */
+  async joinCrew(s, code, role = 'member') {
+    const { status, role: got } = await rpc(s, 'join_group', { invite_code: code, ...role !== 'member' && { as_role: role } }) || {};
     if (status === 'too_many') throw new CommunityError('Za dużo błędnych kodów. Spróbuj ponownie za godzinę.', 'too_many');
     if (status !== 'ok') throw new CommunityError('Kod jest błędny, wykorzystany albo wygasł. Poproś admina o nowy.', 'bad_code');
+    return got ?? 'member';
   },
-  createInvite: async (s, id) => { const o = await rpc(s, 'create_invite', { target_group: id }); return { code: o.code, expiresAt: o.expires_at }; },
+  setRole: (s, id, member, role) => rpc(s, 'set_role', { target_group: id, member, new_role: role }),
+  setChat: (s, id, member, allowed) => rpc(s, 'set_chat', { target_group: id, member, allowed }),
+  /** Gość prosi o podgląd pozycji, a osoba, o którą chodzi, odpowiada. */
+  askWatch: (s, person) => rpc(s, 'ask_watch', { person }),
+  answerWatch: (s, person, ok) => rpc(s, 'answer_watch', { person, ok }),
+  createInvite: async (s, id, guests = false) => { const o = await rpc(s, 'create_invite', { target_group: id, ...guests && { guests_only: true } }); return { code: o.code, expiresAt: o.expires_at, guests }; },
   revokeInvites: (s, id) => rpc(s, 'revoke_invites', { target_group: id }),
   /** Wiadomości czatu od najstarszej; [after] ogranicza je do nowszych niż podana. */
   messages: async (s, crewId, after) => (await rows(s, `crew_messages?select=id,body,created_at,author_id,author:profiles!author_id(nick)&group_id=eq.${crewId}${after ? `&created_at=gt.${encodeURIComponent(after)}` : ''}&order=created_at.desc&limit=300`)).map(m => ({ id: m.id, body: m.body, at: m.created_at, author: m.author_id, nick: m.author?.nick?.trim() || 'Były członek ekipy' })).reverse(),

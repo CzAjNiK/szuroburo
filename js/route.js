@@ -104,7 +104,7 @@ const DraftPanel = () => html`<${PanelHead} badge=${ride.draft} title=${`Nowe mi
 const awayText = d => d < 25 ? 'jesteś na trasie' : `${distanceLabel(d)} od Ciebie`;
 /** Szlak ekipy dotknięty na mapie. */
 function TrailPanel({ trail, onClose, onDetails }) {
-  const type = PLACE[trail.place.type], challenge = crew.userId && (type.timed || type.id === 'climb');
+  const type = PLACE[trail.place.type], challenge = crew.userId && !crew.guest && (type.timed || type.id === 'climb');
   const line = useMemo(() => new RouteGeometry(trail.line), [trail]), own = useMemo(() => ride.nearby.find(n => sameTrail(n.points, trail.line)), [trail, ride.nearby]), m = ride.fix && line.match(ride.fix.pos), p = trail.place;
   return html`<${PanelHead} badge=${p.type} title=${p.name} detail=${[PLACE[p.type].label, distanceLabel(line.total), m && awayText(m.distance)].filter(Boolean).join(' • ')} close="Odznacz szlak" onClose=${onClose}/>
     ${challenge && html`<${Btn} class="wide" icon=${type.timed ? 'timer' : 'flag'} onClick=${() => ride.startRun(crew.userId, trail)}>${type.timed ? 'Jedź i startuj' : 'Jedź spróbować'}<//>`}
@@ -143,7 +143,7 @@ function NavigationDialog({ record, onDismiss, onStart }) {
 }
 /** Nagranie trwa, dopóki użytkownik nie zapisze go lub nie odrzuci, więc przypadkowe „Stop” niczego nie psuje. */
 function FinishDialog({ onSaved, onDismiss }) {
-  const [name, setName] = useState(''), [discard, setDiscard] = useState(false), [keep, setKeep] = useState(true), [busy, setBusy] = useState(false), sharing = ride.sharing, [closed, setClosed] = useState(undefined);
+  const [name, setName] = useState(''), [discard, setDiscard] = useState(false), [keep, setKeep] = useState(true), [busy, setBusy] = useState(false), sharing = ride.sharing && !crew.guest, [closed, setClosed] = useState(undefined);
   useEffect(() => { let live = true; if (sharing) Tracks.points(ride.recordingId).then(ride.closedMeters).catch(() => null).then(m => { if (live) setClosed(m); }); return () => { live = false; }; }, []);
   const save = async () => { setBusy(true); const id = await ride.stopRecording(); onDismiss(); if (!id) return; if (sharing && closed === undefined) Tracks.points(id).then(ride.closedMeters).then(warnShared, () => { }); if (name.trim()) await ride.rename(id, name); toast('Trasa zapisana'); onSaved(id); };
   if (discard) return html`<${Dialog} key="d" title="Odrzucić nagranie?" onDismiss=${() => setDiscard(false)} actions=${html`<${Btn} kind="text" onClick=${() => setDiscard(false)}>Wróć<//><${Btn} kind="text" danger disabled=${busy} onClick=${async () => { setBusy(true); const id = await ride.stopRecording(keep); onDismiss(); if (id) ride.delete(id); }}>Odrzuć<//>`}><p>Ślad tego przejazdu zostanie trwale usunięty.</p>${settings.mthMode !== OFF && html`<${Switch} label="Zachowaj czas do mth" detail="Wyłącz, jeśli to nie była jazda motocyklem" on=${keep} onChange=${setKeep}/>`}<//>`;
@@ -151,7 +151,7 @@ function FinishDialog({ onSaved, onDismiss }) {
 }
 /** Jednorazowa informacja, zanim cokolwiek trafi do wspólnej bazy. */
 function ShareNotice() {
-  const [later, setLater] = useState(false); if (later || !rideBase.on || rideBase.told || crew.state !== READY || ride.guided || ride.recordingId) return null;
+  const [later, setLater] = useState(false); if (later || !rideBase.on || rideBase.told || crew.state !== READY || crew.guest || ride.guided || ride.recordingId) return null;
   return html`<${Dialog} title="Wspólna baza tras" onDismiss=${() => setLater(true)} actions=${html`<${Btn} kind="text" onClick=${() => rideBase.setOn(false)}>Wyłącz<//><${Btn} onClick=${() => rideBase.accept()}>Zostaw włączoną<//>`}>
     <p>Planer korzysta z dróg przejechanych przez ekipę, a przebieg Twoich nowych jazd dokłada do bazy.</p><p class="small muted">Ekipa nie zobaczy nicku, dat ani 200 m wokół początku i końca jazdy. Jeśli w połowie jazdy mijasz dom, ten odcinek będzie widoczny. Wcześniejsze jazdy nie są wysyłane. Zmienisz to w Ustawieniach, w części „Mapa i jazda”.</p><//>`;
 }

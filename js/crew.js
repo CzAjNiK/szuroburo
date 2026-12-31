@@ -1,5 +1,5 @@
 // Stan mapy ekipy, publikowanie śladów i próby. Odpowiedniki: CrewMap.kt, Attempt.kt oraz logika TraceEditor.kt i TrackEditor.kt
-import { configured, account, api, queue, CommunityError, SIGNED_OUT, CACHE, showFaces, PLACE, placeOf, parseCrewMap, parseLanes, parsePeaks, laneWith, trackKey, readTrack, writeTrack, photoKeyOf, instant } from './community.js';
+import { configured, account, api, queue, CommunityError, SIGNED_OUT, CACHE, showFaces, isGuest, mayChat, PLACE, placeOf, parseCrewMap, parseLanes, parsePeaks, laneWith, trackKey, readTrack, writeTrack, photoKeyOf, instant } from './community.js';
 import { prefs, Files, uuid } from './db.js';
 import { Tracks } from './tracks.js';
 import { distanceMeters, lineLength, RunTracker, RunPhase, angleDifference, bearingTo } from './geo.js';
@@ -17,7 +17,7 @@ const local = text => new CommunityError(text, 'local');
 
 /** Miejsca ekipy: ostatni pobrany stan jest dostępny bez zasięgu, zmiany czekają w kolejce. */
 export const crew = {
-  state: LOADING, places: [], lanes: [], /** Kto był na górkach: id → [{userId, nick, at, pending}]. */ peaks: new Map(), userId: null, /** Własny nick, podpowiadany w nazwie garażu. */ nick: '', admin: false, updatedAt: 0, busy: false, error: '',
+  state: LOADING, places: [], lanes: [], /** Kto był na górkach: id → [{userId, nick, at, pending}]. */ peaks: new Map(), userId: null, /** Własny nick, podpowiadany w nazwie garażu. */ nick: '', admin: false, /** Własna ranga i zgoda na czat. */ role: 'member', chat: false, /** Osoby w ekipie oraz prośby i zgody na podgląd pozycji: {guest, rider, allowed}. */ members: [], watch: [], watchError: '', updatedAt: 0, busy: false, error: '',
   /** Wyniki zapisane w telefonie, których serwer jeszcze nie ma. */
   waiting: 0,
   /** Ślad zamieniany w miejsce: {record, type}. */ editing: null, /** Miejsce, którego ślad jest poprawiany. */ fixing: null, /** Karta do otwarcia po powrocie z jazdy. */ openPlace: null,
@@ -25,34 +25,46 @@ export const crew = {
   /** Drogi, o których użytkownik sam wie, że wolno nimi jechać; nie trafia to na serwer. */
   allowed: new Set(lanePrefs.get('allowed', [])), /** Rośnie, gdy w telefonie mogły pojawić się nowe ślady. */ tracksReady: 0,
 
+  /** Rodzic i Widz tylko oglądają; tego samego pilnuje serwer. */
+  get guest() { return isGuest(crew.role); },
+  get mayChat() { return mayChat(crew); },
+  /** Prośby gości, na które właściciel telefonu jeszcze nie odpowiedział. */
+  get asks() { return crew.watch.filter(w => w.rider === crew.userId && w.allowed === null).map(w => crew.members.find(m => m.userId === w.guest)).filter(Boolean); },
+  /** Pobiera sam skład ekipy i zgody, bez całej mapy; action wykonuje najpierw. */
+  async people(action) {
+    const user = account.stored()?.userId; if (!configured || !user) return; crew.watchError = '';
+    try { if (action) await account.with(action); crew.learn(await account.with(api.crew), user); } catch (e) { crew.watchError = e.message; } changed();
+  },
+  /** Skład pobrany gdzie indziej, żeby zmiana rangi była widoczna bez odświeżania mapy. */
+  learn(c, user) { if (c && account.stored()?.userId === user && crew.userId === user && c.id === crewId) apply(c, user); },
   /** Pokazuje zapamiętaną mapę, a potem ją odświeża. */
   open: () => work(async () => { }),
   /** Po starcie aplikacji i powrocie zasięgu wysyła to, co czeka. */
   resume() { if (configured && !queue.isEmpty()) crew.open(); },
   /** Miejsce zmienia tylko autor albo admin; tego samego pilnuje serwer. */
-  canChange: x => x.pending || crew.admin || !!x.authorId && x.authorId === crew.userId,
+  canChange: x => !crew.guest && (x.pending || crew.admin || !!x.authorId && x.authorId === crew.userId),
   waitingFor: p => !!crew.userId && queue.waitingFor(crew.userId, p.id),
-  canRemovePhoto: p => !!p.photo && (!p.photo.path || p.photo.userId === crew.userId || crew.canChange(p)),
+  canRemovePhoto: p => !crew.guest && !!p.photo && (!p.photo.path || p.photo.userId === crew.userId || crew.canChange(p)),
 
   addLane(name, points, lengthM, ridden) {
     if (!member()) return;
     const lane = { id: uuid(), name: name.trim(), points, lengthM, authorId: crew.userId, author: crew.nick, checks: [], pending: true };
     queue.addLane({ user: crew.userId, crew: crewId, lane }); if (ridden) queue.addCheck({ lane: lane.id, user: crew.userId, nick: crew.nick, passable: true, at: Date.now() }); queued();
   },
-  checkLane(lane, passable) { if (!crew.userId) return; queue.addCheck({ lane: lane.id, user: crew.userId, nick: crew.nick, passable, at: Date.now() }); queued(); },
+  checkLane(lane, passable) { if (!crew.userId || crew.guest) return; queue.addCheck({ lane: lane.id, user: crew.userId, nick: crew.nick, passable, at: Date.now() }); queued(); },
   /** Droga przejechana według GPS; false, gdy użytkownik potwierdził ją już niedawno. */
-  riddenLane(lane) { if (!crew.userId || lane.checks.some(c => c.userId === crew.userId && c.passable && Date.now() - c.at < 12 * 3600000)) return false; crew.checkLane(lane, true); return true; },
+  riddenLane(lane) { if (!crew.userId || crew.guest || lane.checks.some(c => c.userId === crew.userId && c.passable && Date.now() - c.at < 12 * 3600000)) return false; crew.checkLane(lane, true); return true; },
   allowLane(lane, on) { const s = new Set(crew.allowed); on ? s.add(lane.id) : s.delete(lane.id); crew.allowed = s; lanePrefs.set({ allowed: [...s] }); changed(); },
   deleteLane(lane, done) { if (lane.pending) { queue.cancelLane(lane.id); queued(); return done?.(); } work(s => api.deleteLane(s, lane.id), done); },
   async addSpot(type, name, description, at, done) {
     if (!member()) return;
     await queue.addPlace({ user: crew.userId, crew: crewId, nick: crew.nick, place: { id: uuid(), type, name: name.trim(), description: description.trim(), start: at, end: at, lengthM: 0, trackPath: null } }); queued(); done?.();
   },
-  visit(p, at = Date.now()) { if (!crew.userId) return; queue.addResult({ user: crew.userId, place: p.id, type: p.type, at }); queued(); },
+  visit(p, at = Date.now()) { if (!crew.userId || crew.guest) return; queue.addResult({ user: crew.userId, place: p.id, type: p.type, at }); queued(); },
   visitPeak(id, at = Date.now()) { if (!member()) return; queue.addPeak({ user: crew.userId, nick: crew.nick, crew: crewId, peak: id, at }); queued(); },
   /** Zalicza to, do czego kierowca właśnie dojechał; zwraca komunikat albo ''. busy to miejsce trwającej próby, a take dostaje zaczęty przejazd. */
   autoVisit(f, busy, take) {
-    if (!settings.autoVisits || crew.state !== READY || !crew.userId || !crewId) return '';
+    if (!settings.autoVisits || crew.guest || crew.state !== READY || !crew.userId || !crewId) return '';
     const found = auto.update(f, { user: crew.userId, places: crew.places, peaks: spotLayers.peak, busy, line: lineOf, done: crew.waitingFor, donePeak: id => (crew.peaks.get(id) || []).some(v => v.userId === crew.userId) });
     return found.map(({ place, peak, at, ms, send, run, best }) => {
       if (run) { take(crew.userId, place, run, best); return `Start: ${place.name}`; }
@@ -61,7 +73,7 @@ export const crew = {
       if (send) crew.submit({ userId: crew.userId, place }, at, ms); return `${place.name}: ${lapLabel(ms)}${send ? ', Twój rekord' : ''}`;
     }).join(' • ');
   },
-  rate(p, stars, note, done) { if (!crew.userId) return; queue.addResult({ user: crew.userId, place: p.id, type: p.type, at: Date.now(), stars, note: note.trim() }); queued(); done?.(); },
+  rate(p, stars, note, done) { if (!crew.userId || crew.guest) return; queue.addResult({ user: crew.userId, place: p.id, type: p.type, at: Date.now(), stars, note: note.trim() }); queued(); done?.(); },
   /** Zmniejsza zdjęcie i odkłada je do kolejki, więc działa też bez zasięgu. */
   async addPhoto(p, file) {
     if (!member() || crew.addingPhoto) return;
@@ -123,7 +135,7 @@ export const crew = {
     crew.saving = false; if (problem) { crew.error = problem; changed(); } else { queued(); done?.(); }
   },
   /** Wynik najpierw trafia do telefonu, dopiero potem na serwer, więc brak zasięgu go nie kasuje. */
-  submit(attempt, at, ms) { if (ms) auto.best.set(`${attempt.userId}:${attempt.place.id}`, ms); queue.addResult({ user: attempt.userId, place: attempt.place.id, type: attempt.place.type, at, ms, bike: crew.bikeName }); queued(); },
+  submit(attempt, at, ms) { if (crew.guest) return; if (ms) auto.best.set(`${attempt.userId}:${attempt.place.id}`, ms); queue.addResult({ user: attempt.userId, place: attempt.place.id, type: attempt.place.type, at, ms, bike: crew.bikeName }); queued(); },
   /** Linie śladów, które są już w telefonie; uszkodzony plik nie psuje pozostałych. */
   async trails(shown) {
     const out = [];
@@ -146,7 +158,7 @@ export const crew = {
 
 const gpxTrack = gpx => { try { return Tracks.gpxTrack(gpx); } catch { throw local('Pobrany ślad jest uszkodzony.'); } };
 const gpxLine = gpx => gpxTrack(gpx).map(p => ({ lat: p.lat, lon: p.lon }));
-const member = () => { if (crew.userId && crewId) return true; crew.error = 'Najpierw dołącz do ekipy.'; changed(); return false; };
+const member = () => { if (crew.userId && crewId && !crew.guest) return true; crew.error = crew.guest ? 'Rodzic i Widz tylko oglądają mapę ekipy.' : 'Najpierw dołącz do ekipy.'; changed(); return false; };
 async function fetching(action, done) {
   if (crew.fetching) return; crew.fetching = true; crew.error = ''; changed(); let result;
   try { result = await action(); } catch (e) { crew.error = e instanceof CommunityError ? e.message : 'Nie udało się zapisać śladu.'; } finally { crew.fetching = false; changed(); }
@@ -165,14 +177,15 @@ function merge() {
   const sent = new Set(remote.map(p => p.id)), photos = new Map(queue.photos(user).map(p => [p.place, p]));
   crew.places = [...queue.places(user).filter(p => !sent.has(p.place.id)).map(p => placeOf({ ...p.place, authorId: p.user, author: p.nick, pending: true })), ...remote].map(p => { const f = photos.get(p.id); return f && !p.photo ? { ...p, photo: { id: f.photo, path: null, userId: user } } : p; });
 }
-function reset(state) { showFaces([]); remote = []; remoteLanes = []; remotePeaks = new Map(); crewId = null; Object.assign(crew, { state, places: [], lanes: [], peaks: new Map(), userId: null, admin: false, updatedAt: 0 }); }
-function show(o) { showFaces(o.avatars); crewId = o.crew; remote = parseCrewMap(o); remoteLanes = parseLanes(o); remotePeaks = parsePeaks(o); Object.assign(crew, { userId: o.user, admin: !!o.admin, updatedAt: o.at || 0, nick: o.nick || '', state: READY }); merge(); changed(); }
+function reset(state) { showFaces([]); remote = []; remoteLanes = []; remotePeaks = new Map(); crewId = null; Object.assign(crew, { state, places: [], lanes: [], peaks: new Map(), userId: null, admin: false, role: 'member', chat: false, members: [], watch: [], updatedAt: 0 }); }
+function apply(c, user) { const me = c.members.find(m => m.userId === user); Object.assign(crew, { userId: user, admin: !!me?.admin, role: me?.role || 'member', chat: !!me?.chat, nick: me?.nick || '', members: c.members, watch: c.watch, state: READY }); }
+function show(o) { showFaces(o.avatars); crewId = o.crew; remote = parseCrewMap(o); remoteLanes = parseLanes(o); remotePeaks = parsePeaks(o); Object.assign(crew, { userId: o.user, admin: !!o.admin, role: o.role || (o.admin ? 'admin' : 'member'), chat: !!o.chat, updatedAt: o.at || 0, nick: o.nick || '', state: READY }); merge(); changed(); }
 async function loadCrew() {
   const s = account.stored(); if (!s) return false;
   const c = await account.with(api.crew);
   if (!c) { await Files.remove(CACHE); reset(NO_CREW); return false; }
   if (crewId && crewId !== c.id) { remote = []; remoteLanes = []; remotePeaks = new Map(); crew.places = []; crew.lanes = []; crew.peaks = new Map(); }
-  crewId = c.id; Object.assign(crew, { userId: s.userId, admin: c.members.some(m => m.userId === s.userId && m.admin), nick: c.members.find(m => m.userId === s.userId)?.nick || '', state: READY });
+  crewId = c.id; apply(c, s.userId);
   return true;
 }
 async function work(action, done) {
@@ -185,7 +198,7 @@ async function work(action, done) {
     if (!crewId && !await loadCrew()) return;
     await account.with(action); completed = true;
     const rejected = await queue.flush(); flushed = !rejected;
-    if (await loadCrew()) { const o = { ...await account.with(s => api.crewMap(s, crewId)), user: crew.userId, crew: crewId, admin: crew.admin, nick: crew.nick, at: Date.now() }; await Files.put(CACHE, o).catch(() => { }); show(o); }
+    if (await loadCrew()) { const o = { ...await account.with(s => api.crewMap(s, crewId)), user: crew.userId, crew: crewId, admin: crew.admin, role: crew.role, chat: crew.chat, nick: crew.nick, at: Date.now() }; await Files.put(CACHE, o).catch(() => { }); show(o); }
     if (rejected) crew.error = `Nie wysłano. ${rejected}`;
   } catch (e) {
     if (e.code === SIGNED_OUT) reset(SIGNED);

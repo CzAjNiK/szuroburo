@@ -2,9 +2,10 @@
 import { prefs } from './db.js';
 import { Tracks, RideClock } from './tracks.js';
 import { ask } from './tiles.js';
+import { rideBase, riddenLines, isRidden, closeMemory, MEMORY, LIVE } from './rides.js';
 import { simplify } from './router.js';
 import { changed, toast, settings, OFF, VIBRATION_LEVELS, distanceLabel, durationLabel } from './settings.js';
-import { distanceMeters, lineLength, RouteGeometry, RouteNavigator, NavPhase, shouldReverse, MAX_VIA, insertStop, addStroke, riddenPieces, remainingVia, viaText, parseVia, everyMeters, LaneWatch } from './geo.js';
+import { distanceMeters, lineLength, RouteGeometry, RouteNavigator, NavPhase, shouldReverse, MAX_VIA, insertStop, addStroke, remainingVia, viaText, parseVia, everyMeters, LaneWatch } from './geo.js';
 import { lanePaths, PLACE } from './community.js';
 import { Attempt } from './crew.js';
 import { engineRuns } from './garage.js';
@@ -99,8 +100,11 @@ export const ride = {
     const time = RideClock.elapsed(), pauses = RideClock.pauses(), shaken = shakes.get(id, []);
     await writing; RideClock.clear(); shakes.clear(); cache.delete(id);
     Object.assign(ride, { recordingId: null, paused: false, trail: [], trailDistance: 0, recordingPois: [] }); sync();
-    await Tracks.finish(id, time); if (countMth) await countEngine(id, Date.now(), pauses, shaken); own.delete(id); await ride.refresh(); return id;
+    await Tracks.finish(id, time); if (countMth) await countEngine(id, Date.now(), pauses, shaken); own.delete(id); await ride.refresh(); rideBase.sync(true); return id;
   },
+  /** Ile km dróg zapamiętała nawigacja. */
+  get memoryKm() { return Tracks.records().filter(r => r.status === MEMORY).reduce((n, r) => n + r.distanceKm, 0); },
+  async forgetMemory() { for (const r of Tracks.records()) if (r.status === MEMORY) { await Tracks.delete(r.id); own.delete(r.id); } ownKey = ''; await updateNearby(); changed(); rideBase.sync(true); },
   async addPoi(type, title, note, mth) {
     const id = ride.recordingId, p = ride.fix?.pos || ride.trail[ride.trail.length - 1]; if (!id) return; if (!p) return toast('Brak pozycji GPS');
     await Tracks.addPoi(id, { lat: p.lat, lon: p.lon, time: Date.now(), mth, type, title: title.trim() || type, note }); ride.recordingPois = await Tracks.pois(id); toast('Dodano punkt');
@@ -109,7 +113,7 @@ export const ride = {
   async show(record) { ride.cancelPlan(); if (ride.guided) ride.stopNavigation(); await load(record); ride.follow = false; ride.fitRequest++; changed(); },
   unload() { Object.assign(ride, { loaded: null, loadedPoints: [], loadedPois: [], via: [] }); store.set({ loadedTrackId: null }); changed(); },
   async rename(id, name) { await Tracks.rename(id, name); await ride.refresh(); },
-  async delete(id) { if (ride.nav?.record.id === id) ride.stopNavigation(); if (ride.loaded?.id === id) ride.unload(); cache.delete(id); toast(await Tracks.delete(id) ? 'Usunięto trasę' : 'Nie udało się usunąć trasy'); await ride.refresh(); },
+  async delete(id) { if (ride.nav?.record.id === id) ride.stopNavigation(); if (ride.loaded?.id === id) ride.unload(); cache.delete(id); toast(await Tracks.delete(id) ? 'Usunięto trasę' : 'Nie udało się usunąć trasy'); own.delete(id); await ride.refresh(); rideBase.sync(true); },
   async export(id) {
     try { const r = Tracks.meta(id), name = (r?.name || `trasa-${new Date(r?.started || Date.now()).toISOString().slice(0, 10)}`).replace(/[\\/:*?"<>|]+/g, ' ').trim().slice(0, 60); await shareFile(new Blob([await Tracks.gpx(id)], { type: 'application/gpx+xml' }), `${name}.gpx`); } catch { toast('Nie udało się wyeksportować trasy'); }
   },
@@ -211,6 +215,9 @@ export const ride = {
   setActive(on) { if (ride.active === on) return; ride.active = on; if (on) { nearKey = ''; updateNearby(); } sync(); },
   /** Po uruchomieniu aplikacji wraca do nagrania, które nie zostało zakończone. */
   async restore() {
+    // Droga z nawigacji przerwanej zamknięciem aplikacji.
+    for (const r of Tracks.records()) if (r.status === LIVE) await closeMemory(r.id).catch(console.warn);
+    await rideBase.load().catch(console.warn);
     const id = ride.recordingId;
     if (id && !Tracks.meta(id)) { RideClock.clear(); ride.recordingId = null; } else if (id) {
       const all = await Tracks.points(id); lastPoint = all[all.length - 1] || null; ride.trail = all.map(flat); ride.trailDistance = lineLength(all); ride.recordingPois = await Tracks.pois(id);
@@ -234,13 +241,15 @@ async function compute(from, to, via) {
   catch (e) { return [null, e.message || 'Nie udało się policzyć trasy.']; }
 }
 /** Drogi, których nie ma na mapie: potwierdzone przez ekipę i przejechane przez użytkownika. */
-async function roadsFor(points, wanted) { return { legal: ride.legalRoutes, lanes: lanePaths(ride.lanes, ride.allowed, wanted), own: settings.ownRides ? await ownRides(points, 30000) : [] }; }
-/** Przejechane trasy z okolicy; import nie musi być własną jazdą, więc się nie liczy. */
+async function roadsFor(points, wanted) { return { legal: ride.legalRoutes, lanes: lanePaths(ride.lanes, ride.allowed, wanted), own: await knownRides(points, 30000) }; }
+/** Drogi z przejazdów: własnych oraz ze wspólnej bazy ekipy. */
+async function knownRides(around, reach) { return [...settings.ownRides ? await ownRides(around, reach) : [], ...rideBase.lines().filter(l => around.some(p => l.points.some(q => distanceMeters(p, q) <= reach)))]; }
+/** Przejechane trasy z okolicy. */
 async function ownRides(around, reach) {
   const out = [];
-  for (const r of Tracks.records()) if (r.status === 'finished' || r.status === 'recovered') {
+  for (const r of Tracks.records()) if (isRidden(r)) {
     const o = Tracks.meta(r.id); if (o?.startLat != null && around.every(p => distanceMeters(p, { lat: o.startLat, lon: o.startLon }) > reach + (r.distanceKm || 0) * 1000)) continue;
-    if (!own.has(r.id)) own.set(r.id, riddenPieces(await Tracks.points(r.id)).map(l => simplify(l, 4))); own.get(r.id).forEach((l, i) => out.push({ id: `${r.id}:${i}`, points: l }));
+    if (!own.has(r.id)) own.set(r.id, await riddenLines(r.id)); own.get(r.id).forEach((l, i) => out.push({ id: `${r.id}:${i}`, points: l }));
   }
   return out;
 }
@@ -265,8 +274,8 @@ function rerouteIfLost(session, status, f) {
 }
 let ownKey = '';
 async function updateOwn(p) {
-  const key = settings.ownRides ? `${Math.round(p.lat * 20)}:${Math.round(p.lon * 13)}` : 'off'; if (key === ownKey) return; ownKey = key;
-  const lines = settings.ownRides ? (await ownRides([p], 15000)).map(o => o.points) : []; if (key === ownKey) { ride.ridden = lines; changed(); }
+  const any = settings.ownRides || rideBase.on, key = any ? `${settings.ownRides}:${rideBase.lines().length}:${Math.round(p.lat * 20)}:${Math.round(p.lon * 13)}` : 'off'; if (key === ownKey) return; ownKey = key;
+  const lines = any ? (await knownRides([p], 15000)).map(o => o.points) : []; if (key === ownKey) { ride.ridden = lines; changed(); }
 }
 async function updateNearby() {
   const p = ride.fix?.pos; if (!p || !ride.active) return; updateOwn(p);
@@ -289,8 +298,22 @@ function record(f) {
   ride.trailDistance += lastPoint ? distanceMeters(lastPoint, p) : 0; ride.trail = [...ride.trail, f.pos]; lastPoint = p;
   writing = writing.then(() => Tracks.append(id, p)).catch(() => toast('Nie udało się zapisać punktu śladu. Sprawdź wolne miejsce w telefonie.', true));
 }
+/** Droga przejechana w nawigacji bez nagrywania zostaje w telefonie dla planera. */
+let memory = null, memoryPoint = null, closing = 0;
+const wanted = () => settings.autoRoads && ride.guided && !ride.recordingId;
+function remember(f) {
+  if (!wanted()) { finishMemory(); return; }
+  clearTimeout(closing); closing = 0; const p = { ...f.pos, alt: f.alt, speed: f.speed, time: f.time };
+  if (f.accuracy > 30 || memoryPoint && (p.time <= memoryPoint.time || distanceMeters(p, memoryPoint) < 8)) return;
+  memoryPoint = p; writing = writing.then(async () => { if (memory) await Tracks.append(memory, p); else { memory = await Tracks.create(0, p); await Tracks.saveMeta({ ...Tracks.meta(memory), status: LIVE }); } }).catch(console.warn);
+}
+/** Po chwili, bo przeliczenie trasy też na moment kończy prowadzenie. */
+function finishMemory() {
+  if (!memoryPoint || closing) return;
+  closing = setTimeout(() => { closing = 0; if (wanted()) return; memoryPoint = null; writing = writing.then(async () => { const id = memory; memory = null; if (id) { await closeMemory(id); ownKey = ''; await updateNearby(); rideBase.sync(true); } }).catch(console.warn); }, 20000);
+}
 function onFix(f) {
-  const first = !ride.fix; ride.fix = f; record(f);
+  const first = !ride.fix; ride.fix = f; record(f); remember(f);
   for (const lane of watch.update(ride.lanes, f)) if (ride.onLane(lane)) { toast(`Droga „${lane.name}” potwierdzona jako przejezdna`, true); signal(LONG); }
   moving = f.bearing != null && f.speed >= (moving ? MOVING * .6 : MOVING); if (moving) { ride.heading = f.bearing; if (ride.guided) { paceTime++; pace = pace ? pace + (f.speed - pace) / Math.min(300, paceTime) : f.speed; } }
   if (first && ride.follow) ride.centerRequest++;
@@ -312,6 +335,7 @@ const meter = new VibrationMeter(15000, level => { const id = ride.recordingId; 
 let measuring = false;
 /** Włącza tylko te czujniki, które są teraz potrzebne. Nagrywanie zawsze blokuje wygaszanie ekranu, bo bez tego iOS wstrzyma GPS. */
 export function sync() {
+  if (!wanted()) finishMemory();
   const recording = !!ride.recordingId && !ride.paused; useGps(ride.active || ride.guided || recording || starting); useCompass(ride.guided, onCompass);
   keepAwake(recording || settings.keepScreenOn && (ride.active || ride.guided));
   const shake = recording && settings.vibration && settings.mthMode !== OFF; if (shake !== measuring) { measuring = shake; shake ? meter.start() : meter.stop(); }

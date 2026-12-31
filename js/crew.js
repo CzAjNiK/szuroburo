@@ -1,5 +1,5 @@
 // Stan mapy ekipy, publikowanie śladów i próby. Odpowiedniki: CrewMap.kt, Attempt.kt oraz logika TraceEditor.kt i TrackEditor.kt
-import { configured, account, api, queue, CommunityError, SIGNED_OUT, CACHE, PLACE, placeOf, parseCrewMap, parseLanes, laneWith, trackKey, readTrack, writeTrack, photoKeyOf, instant } from './community.js';
+import { configured, account, api, queue, CommunityError, SIGNED_OUT, CACHE, showFaces, PLACE, placeOf, parseCrewMap, parseLanes, laneWith, trackKey, readTrack, writeTrack, photoKeyOf, instant } from './community.js';
 import { prefs, Files, uuid } from './db.js';
 import { Tracks } from './tracks.js';
 import { distanceMeters, lineLength, RunTracker, RunPhase, angleDifference, bearingTo } from './geo.js';
@@ -149,8 +149,8 @@ function merge() {
   const sent = new Set(remote.map(p => p.id)), photos = new Map(queue.photos(user).map(p => [p.place, p]));
   crew.places = [...queue.places(user).filter(p => !sent.has(p.place.id)).map(p => placeOf({ ...p.place, authorId: p.user, author: p.nick, pending: true })), ...remote].map(p => { const f = photos.get(p.id); return f && !p.photo ? { ...p, photo: { id: f.photo, path: null, userId: user } } : p; });
 }
-function reset(state) { remote = []; remoteLanes = []; crewId = null; Object.assign(crew, { state, places: [], lanes: [], userId: null, admin: false, updatedAt: 0 }); }
-function show(o) { crewId = o.crew; remote = parseCrewMap(o); remoteLanes = parseLanes(o); Object.assign(crew, { userId: o.user, admin: !!o.admin, updatedAt: o.at || 0, nick: o.nick || '', state: READY }); merge(); changed(); }
+function reset(state) { showFaces([]); remote = []; remoteLanes = []; crewId = null; Object.assign(crew, { state, places: [], lanes: [], userId: null, admin: false, updatedAt: 0 }); }
+function show(o) { showFaces(o.avatars); crewId = o.crew; remote = parseCrewMap(o); remoteLanes = parseLanes(o); Object.assign(crew, { userId: o.user, admin: !!o.admin, updatedAt: o.at || 0, nick: o.nick || '', state: READY }); merge(); changed(); }
 async function loadCrew() {
   const s = account.stored(); if (!s) return false;
   const c = await account.with(api.crew);

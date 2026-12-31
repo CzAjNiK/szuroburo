@@ -1,0 +1,72 @@
+// Zapamiętane przejazdy i wspólna baza dróg ekipy. Odpowiednik: RideBase.kt
+import { prefs, Files, uuid } from './db.js';
+import { Tracks } from './tracks.js';
+import { changed } from './settings.js';
+import { lineLength, riddenPieces, freshRuns, shareable } from './geo.js';
+import { simplify } from './router.js';
+import { configured, account, api, RIDES_CACHE } from './community.js';
+
+/** Status śladu zapamiętanego w nawigacji: jest drogą dla planera, ale nie ma go na liście tras. LIVE oznacza jeszcze niedomknięty. */
+export const MEMORY = 'memory', LIVE = 'memorizing';
+/** Ślady, które są drogami dla planera; import nie musi być własną jazdą, więc się nie liczy. */
+export const isRidden = r => r.status === 'finished' || r.status === 'recovered' || r.status === MEMORY;
+export const riddenLines = async id => riddenPieces(await Tracks.points(id)).map(l => simplify(l, 4));
+
+/** Zostawia z zapamiętanego śladu tylko nowe odcinki, żeby codzienna droga nie zapisywała się w kółko. */
+export async function closeMemory(id) {
+  const points = await Tracks.points(id), ends = points.length ? [points[0], points[points.length - 1]].map(p => [p.lat, p.lon]) : [], known = [];
+  for (const r of Tracks.records()) if (isRidden(r)) known.push(...await riddenLines(r.id));
+  for (const run of freshRuns(points, known)) { const key = await Tracks.store(0, run, [], 0, MEMORY, ''); await Tracks.saveMeta({ ...Tracks.meta(key), ends }); }
+  await Tracks.delete(id);
+}
+
+// Poza ustawieniami z kopii zapasowej, żeby przywrócenie jej na innym telefonie nie włączyło udostępniania.
+const box = prefs('community_rides');
+const saved = key => box.get('owner') === key ? box.get('sent', {}) : {};
+let lines = [], running = null, checked = 0;
+export const rideBase = {
+  get on() { return box.get('on', false); }, /** Ile odcinków jest w bazie. */ count: 0, busy: false, error: '',
+  async setOn(on) { box.set({ on }); await rideBase.load(); changed(); if (on) await rideBase.sync(true); },
+  /** Drogi z bazy dla planera i mapy; bez tych, które wysłał ten telefon, bo są już w „Moich przejazdach”. */
+  lines: () => rideBase.on ? lines : [],
+  async load() { const o = (await Files.get(RIDES_CACHE))?.data; show(o?.user === account.stored()?.userId ? o : null); },
+  /** Wysyła nowe przejazdy i pobiera cudze. Bez zasięgu dokończy następnym razem. */
+  sync(force = false) {
+    if (!configured || running || !force && Date.now() - checked < 600000 || !rideBase.on && !Object.keys(box.get('sent', {})).length) return running ?? Promise.resolve();
+    rideBase.busy = true; rideBase.error = ''; changed();
+    return running = exchange().then(() => { checked = Date.now(); }, e => { rideBase.error = e.status === 404 ? 'Serwer ekipy nie ma jeszcze wspólnej bazy. Admin musi uruchomić aktualizację bazy danych.' : e.message || 'Nie udało się zaktualizować bazy tras.'; })
+      .finally(() => { running = null; rideBase.busy = false; changed(); });
+  },
+  /** Kasuje z serwera wszystko, co wysłało to konto, i wyłącza udostępnianie. */
+  async forget() {
+    box.set({ on: false }); await running; rideBase.busy = true; rideBase.error = ''; changed();
+    try { await account.with(s => api.forgetRides(s, null)); box.set({ sent: {} }); await Files.remove(RIDES_CACHE); show(null); return true; }
+    catch (e) { rideBase.error = e.message; return false; } finally { rideBase.busy = false; changed(); }
+  }
+};
+function show(o) { const mine = new Set(Object.values(box.get('sent', {})).flatMap(x => x.ids)); rideBase.count = o?.rows.length ?? 0; lines = (o?.rows ?? []).filter(r => !mine.has(r.id)).map(r => ({ id: 'baza:' + r.id, points: r.points })); }
+
+async function exchange() {
+  const user = account.stored()?.userId; if (!user) throw new Error('Zaloguj się w „Konto ekipy”, aby korzystać ze wspólnej bazy.');
+  const crew = await account.with(api.crew); if (!crew) throw new Error('Dołącz do ekipy, aby korzystać ze wspólnej bazy.');
+  const owner = `${user}:${crew.id}`, sent = saved(owner), save = () => box.set({ owner, sent }), here = new Set(Tracks.records().map(r => r.id));
+  // Przejazd usunięty z telefonu znika też z bazy.
+  for (const [id, x] of Object.entries(sent)) if (!here.has(id)) { if (x.ids.length) await account.with(s => api.forgetRides(s, x.ids)); delete sent[id]; save(); }
+  if (!rideBase.on) return;
+  const old = (await Files.get(RIDES_CACHE))?.data, ids = new Set(await account.with(s => api.rideIds(s, crew.id))), rows = old?.owner === owner ? old.rows.filter(r => ids.delete(r.id)) : [], missing = [...ids];
+  for (let i = 0; i < missing.length; i += 100) rows.push(...await account.with(s => api.rides(s, missing.slice(i, i + 100))));
+  const keep = async () => { const o = { owner, user, rows }; await Files.put(RIDES_CACHE, o).catch(() => { }); show(o); }; await keep();
+  for (const r of Tracks.records()) if (isRidden(r) && !sent[r.id]?.done) {
+    const all = await Tracks.points(r.id), ends = Tracks.meta(r.id)?.ends?.map(([lat, lon]) => ({ lat, lon })) ?? (all.length ? [all[0], all[all.length - 1]] : []), x = sent[r.id] ??= { ids: [] };
+    for (const points of shareable(all, ends, rows.map(o => o.points)).map(l => simplify(l, 4)).flatMap(cut)) {
+      if (!rideBase.on) return;
+      const ride = { id: uuid(), points, lengthM: lineLength(points) }; if (ride.lengthM < 20) continue;
+      // Identyfikator zapisujemy przed wysłaniem, żeby po zerwanym połączeniu dało się go jeszcze usunąć.
+      x.ids.push(ride.id); save();
+      try { await account.with(s => api.addRide(s, crew.id, ride)); rows.push(ride); } catch (e) { if (![400, 409, 413, 422].includes(e.status)) throw e; }
+    }
+    x.done = true; save();
+  }
+  await keep();
+}
+const cut = l => { const out = []; for (let i = 0; i < l.length - 1; i += 1499) out.push(l.slice(i, i + 1500)); return out; };

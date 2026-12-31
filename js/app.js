@@ -5,6 +5,7 @@ import { Tracks } from './tracks.js';
 import { loadData, saveData, withMeterReadings, servicePlan, ridingLevel, levelFrom, withLevel, brandAccent, newBike, nextId, hours, parseServiceDate, addRide, addMth, finishedRides, ridesMth, withBaseline, withInterval, afterService, afterRemoval, rememberPlan, dueReminders, reminders, UNKNOWN } from './garage.js';
 import { ride } from './ride.js';
 import { crew } from './crew.js';
+import { rideBase } from './rides.js';
 import { configured } from './community.js';
 import { openLink } from './ui.js';
 import { RouteScreen } from './route.js';
@@ -111,7 +112,7 @@ async function start() {
   try { await Tracks.init(); } catch (e) { splash.innerHTML = '<p>Nie mogę otworzyć pamięci przeglądarki. Wyłącz tryb prywatny i otwórz aplikację ponownie.</p>'; console.error(e, Date.now() - shown); return; }
   garage.data = loadData(); garage.data.activeId = activeBike(garage.data).id; ride.bikeId = garage.data.activeId; remind();
   ride.onEngine = r => update(addRide(garage.data, r)); ride.onResult = crew.submit; ride.onLane = crew.riddenLane;
-  await ride.restore().catch(console.error); crew.resume?.(); navigator.storage?.persist?.(); serviceWorker(); await wait;
+  await ride.restore().catch(console.error); crew.resume?.(); rideBase.sync(); addEventListener('online', () => rideBase.sync()); navigator.storage?.persist?.(); serviceWorker(); await wait;
   render(html`<${App}/>`, document.getElementById('app')); splash.remove();
   const message = sessionStorage.getItem('sb.toast'); if (message) { sessionStorage.removeItem('sb.toast'); toast(message); }
 }

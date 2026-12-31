@@ -1,13 +1,15 @@
 // Mapa ekipy „GTA MODE”. Odpowiednik: GtaScreen.kt
-import { html, useState, useEffect, useMemo, useRef, useBack, Icon, Btn, IconBtn, MapButton, Switch, Sheet, PlaceBadge, EmptyState, Spinner } from './ui.js';
+import { html, useState, useEffect, useMemo, useRef, useBack, Icon, Btn, IconBtn, MapButton, Switch, Sheet, PlaceBadge, EmptyState, Spinner, Confirm, Chip, COLORS } from './ui.js';
 import { RouteMap } from './map.js';
+import { prefs } from './db.js';
 import { crew, LOADING, READY, SIGNED, NO_CREW } from './crew.js';
-import { PLACE, PLACE_TYPES, laneState, NEW, starsOf } from './community.js';
+import { configured, PLACE, PLACE_TYPES, laneState, NEW, starsOf } from './community.js';
 import { SPOT_KINDS, spotLayers, publicSpots, hiddenKinds, saveHidden, updateSpots } from './spots.js';
 import { distanceMeters } from './geo.js';
 import { settings, distanceLabel, kmLabel, toast, changed } from './settings.js';
 import { ride } from './ride.js';
-import { PlaceSheet, SpotSheet, SpotDialog, SpotIcon, LaneSheet, LaneEditor, GuideButtons, MapTools, starsLabel } from './places.js';
+import { rideBase } from './rides.js';
+import { PlaceSheet, SpotSheet, SpotDialog, SpotIcon, Face, LaneSheet, LaneEditor, GuideButtons, MapTools, starsLabel } from './places.js';
 import { TraceEditor, TrackEditor } from './trace.js';
 
 const two = n => String(n).padStart(2, '0');
@@ -24,7 +26,18 @@ export const MapLayerSwitches = () => html`<${Switch} label="Nazwy miejscowości
   <${Switch} label="Legalne drogi gruntowe" detail="Mocna zieleń: wjazd dozwolony według mapy lub droga publiczna. Blada: polna bez znanego zakazu. Znak w terenie jest ważniejszy." on=${settings.legalRoads} onChange=${v => { settings.legalRoads = v; }}/>
   <${Switch} label="Szacowana sieć przejezdna" detail="Kreskowana zieleń: ścieżki i przerwy między drogami, prawdopodobnie przejezdne. Cienka kremowa: drogi lokalne, które to łączą. Kreskowany pomarańcz: drogi leśne, przejezdne, ale bez prawa wjazdu." on=${settings.guessRoads} onChange=${v => { settings.guessRoads = v; }}/>
   <${Switch} label="Przejezdne trasy" detail="Turkusowa: przejezdna. Kreskowana: jeszcze niesprawdzona. Czerwona: nieprzejezdna. Zielona: z Twoim oznaczeniem, że wolno." on=${settings.crewLanes} onChange=${v => { settings.crewLanes = v; }}/>
-  <${Switch} label="Moje przejazdy" detail="Nagrane trasy (limonkowe linie) są dla planera drogami przejezdnymi, także w trybie „Legalnie”. Widzisz je tylko Ty. Prawo wjazdu sprawdź na miejscu." on=${settings.ownRides} onChange=${v => { settings.ownRides = v; }}/>`;
+  <${Switch} label="Moje przejazdy" detail="Drogi z nagranych i zapamiętanych jazd (limonkowe linie) są dla planera przejezdne, także w trybie „Legalnie”. Prawo wjazdu sprawdź na miejscu." on=${settings.ownRides} onChange=${v => { settings.ownRides = v; }}/><${RideMemory}/>`;
+/** Zapamiętywanie dróg w nawigacji i wspólna baza ekipy. */
+function RideMemory() {
+  const [ask, setAsk] = useState(''), km = ride.memoryKm, close = () => setAsk(''), done = () => { close(); changed(); };
+  return html`<${Switch} label="Zapamiętuj drogi z nawigacji" detail="Także bez „Nagrywaj”. Zapisuje tylko nowe odcinki; nie trafiają na listę tras i nie liczą motogodzin." on=${settings.autoRoads} onChange=${v => { settings.autoRoads = v; }}/>
+    ${km > 0 && html`<div class="row"><small class="muted grow">Zapamiętane: ${kmLabel(km)}</small><${Btn} kind="text" onClick=${() => setAsk('memory')}>Usuń<//></div>`}
+    ${configured && html`<${Switch} label="Wspólna baza tras" detail="Planer korzysta z dróg przejechanych przez ekipę, a Twoje dokłada do bazy bez nicku, dat i godzin." on=${rideBase.on} onChange=${v => v ? setAsk('share') : rideBase.setOn(false)}/>
+      <div class="row"><small class="muted grow" style=${rideBase.error && { color: COLORS.late }}>${rideBase.busy ? 'Aktualizuję bazę…' : rideBase.error || (rideBase.on ? `Odcinków w bazie: ${rideBase.count}` : '')}</small><${Btn} kind="text" disabled=${rideBase.busy} onClick=${() => setAsk('forget')}>Usuń moje z bazy<//></div>`}
+    ${ask === 'memory' && html`<${Confirm} title="Usunąć zapamiętane drogi?" text="Planer przestanie znać drogi zapisane podczas nawigacji. Nagrane trasy zostaną." onDismiss=${close} onConfirm=${() => { ride.forgetMemory(); done(); }}/>`}
+    ${ask === 'share' && html`<${Confirm} safe title="Włączyć wspólną bazę?" yes="Włącz" text="Cała ekipa zobaczy przebieg dróg z Twoich nagranych i zapamiętanych jazd, także wcześniejszych. Nie zobaczy nicku, dat ani 200 m wokół początku i końca każdej jazdy. Jeśli w połowie jazdy mijasz dom, ten odcinek będzie widoczny." onDismiss=${close} onConfirm=${() => { rideBase.setOn(true); done(); }}/>`}
+    ${ask === 'forget' && html`<${Confirm} title="Usunąć Twoje trasy z bazy?" text="Znikną wszystkie odcinki wysłane z tego konta, a udostępnianie się wyłączy. Trasy w telefonie zostaną." onDismiss=${close} onConfirm=${async () => { close(); if (await rideBase.forget()) toast('Usunięto Twoje trasy z bazy'); }}/>`}`;
+}
 const Choice = ({ icon, title, detail, onClick }) => html`<button type="button" class="choice" onClick=${onClick}><${Icon} name=${icon} class="accent"/><span>${title}<small>${detail}</small></span></button>`;
 const TypeRow = ({ type, onClick }) => html`<button type="button" class="choice" onClick=${onClick}><${PlaceBadge} type=${type.id} size=${38}/><span>${type.label}<small>${type.legend}</small></span></button>`;
 const LegendSheet = ({ hidden, onToggle, onDismiss }) => html`<${Sheet} onDismiss=${onDismiss} label="Legenda"><b class="big">Legenda</b><p class="small muted">Wyłącz rodzaj, aby ukryć go na mapie.</p>
@@ -33,14 +46,23 @@ const LegendSheet = ({ hidden, onToggle, onDismiss }) => html`<${Sheet} onDismis
   ${SPOT_KINDS.map(k => html`<${Switch} icon=${html`<span class="signbox"><${SpotIcon} kind=${k.id} size=${30}/></span>`} label=${`${k.label} (${spotLayers[k.id].length + (k.id === 'lodge' ? crew.places.filter(p => p.type === 'lodge').length : 0)})`} detail=${k.legend} on=${!hidden.has(k.id)} onChange=${v => onToggle(k.id, v)}/>`)}
   <${MapLayerSwitches}/><p class="small muted">Kółko z liczbą to kilka miejsc obok siebie. Dotknij go, aby przybliżyć.</p><//>`;
 
+const listPrefs = prefs('gta_list'), GONE = 'Były członek ekipy';
 const LANES = 'drogi', LaneBadge = () => html`<span class="badge" style="width:40px;height:40px;background:#0E8FA8"><${Icon} name="route" size=${22}/></span>`;
 const PlaceRow = ({ p, here, onOpen }) => { const s = starsOf(p); return html`<button type="button" class="choice" onClick=${() => onOpen(p)}><${PlaceBadge} type=${p.type}/><span class="clip">${p.name}<small>${[PLACE[p.type].label, here && distanceLabel(distanceMeters(here, p.start)), s !== null && `★ ${starsLabel(s)}`].filter(Boolean).join(' • ')}</small></span></button>`; };
-function PlaceList({ title, places, here, unfolded, onFold, lanes = [], onLane, onDismiss, onOpen }) {
+function PlaceList({ title, places, here, unfolded, onFold, lanes = NO_LANES, onLane, onDismiss, onOpen }) {
   const sorted = useMemo(() => [...places].sort((a, b) => here ? distanceMeters(here, a.start) - distanceMeters(here, b.start) : a.name.localeCompare(b.name, 'pl')), [places]);
+  const [byPerson, setBy] = useState(() => listPrefs.get('person', false)), group = v => { setBy(v); listPrefs.set({ person: v }); };
+  const people = useMemo(() => {
+    const m = new Map(), of = x => { const id = x.authorId || ''; if (!m.has(id)) m.set(id, { id, nick: id && x.author || GONE, places: [], lanes: [] }); return m.get(id); };
+    for (const p of sorted) of(p).places.push(p); for (const l of lanes) of(l).lanes.push(l);
+    const rank = p => p.id === crew.userId ? 0 : p.id ? 1 : 2; return [...m.values()].sort((a, b) => rank(a) - rank(b) || a.nick.localeCompare(b.nick, 'pl'));
+  }, [sorted, lanes]);
+  const LaneRow = l => html`<button type="button" key=${l.id} class="choice" onClick=${() => onLane(l)}><${LaneBadge}/><span class="clip">${l.name}<small>${laneState(l)} • ${distanceLabel(l.lengthM)}</small></span></button>`;
   const Fold = ({ id, badge, label, detail }) => html`<button type="button" class="choice" aria-expanded=${unfolded.includes(id)} onClick=${() => onFold(id)}>${badge}<span class="grow"><b>${label}</b>${detail && html`<small>${detail}</small>`}</span><${Icon} name="expand" rotate=${unfolded.includes(id) ? 180 : 0} color="#C9CDD2"/></button>`;
   return html`<${Sheet} onDismiss=${onDismiss} label=${title}><b class="big">${title}</b>${!places.length && !lanes.length && html`<${EmptyState} icon="pin" title="Brak miejsc" detail="Dodaj pierwsze albo włącz ukryte rodzaje w legendzie."/>`}
-    ${!unfolded ? sorted.map(p => html`<${PlaceRow} key=${p.id} p=${p} here=${here} onOpen=${onOpen}/>`) : PLACE_TYPES.map(t => { const own = sorted.filter(p => p.type === t.id); return own.length > 0 && html`<div key=${t.id}>${Fold({ id: t.id, badge: html`<${PlaceBadge} type=${t.id}/>`, label: `${t.label} (${own.length})`, detail: here && `Najbliżej: ${distanceLabel(distanceMeters(here, own[0].start))}` })}${unfolded.includes(t.id) && html`<div class="nested">${own.map(p => html`<${PlaceRow} key=${p.id} p=${p} here=${here} onOpen=${onOpen}/>`)}</div>`}</div>`; })}
-    ${lanes.length > 0 && html`<div>${Fold({ id: LANES, badge: html`<${LaneBadge}/>`, label: `Przejezdne trasy (${lanes.length})`, detail: `Do sprawdzenia: ${lanes.filter(l => laneState(l) === NEW).length}` })}${unfolded.includes(LANES) && html`<div class="nested">${lanes.map(l => html`<button type="button" class="choice" onClick=${() => onLane(l)}><${LaneBadge}/><span class="clip">${l.name}<small>${laneState(l)} • ${distanceLabel(l.lengthM)}</small></span></button>`)}</div>`}</div>`}<//>`;
+    ${unfolded && places.length + lanes.length > 0 && html`<div class="row"><small class="muted">Grupuj według</small><div class="chips"><${Chip} on=${!byPerson} onClick=${() => group(false)}>Rodzaju<//><${Chip} on=${byPerson} onClick=${() => group(true)}>Osoby<//></div></div>`}
+    ${unfolded && byPerson ? people.map(o => html`<div key=${o.id}>${Fold({ id: 'osoba:' + o.id, badge: html`<${Face} id=${o.id} nick=${o.nick}/>`, label: `${o.nick}${o.id && o.id === crew.userId ? ' (Ty)' : ''} (${o.places.length + o.lanes.length})`, detail: [o.places.length > 0 && `Miejsca: ${o.places.length}`, o.lanes.length > 0 && `Przejezdne trasy: ${o.lanes.length}`].filter(Boolean).join(' • ') })}${unfolded.includes('osoba:' + o.id) && html`<div class="nested">${o.places.map(p => html`<${PlaceRow} key=${p.id} p=${p} here=${here} onOpen=${onOpen}/>`)}${o.lanes.map(LaneRow)}</div>`}</div>`) : !unfolded ? sorted.map(p => html`<${PlaceRow} key=${p.id} p=${p} here=${here} onOpen=${onOpen}/>`) : PLACE_TYPES.map(t => { const own = sorted.filter(p => p.type === t.id); return own.length > 0 && html`<div key=${t.id}>${Fold({ id: t.id, badge: html`<${PlaceBadge} type=${t.id}/>`, label: `${t.label} (${own.length})`, detail: here && `Najbliżej: ${distanceLabel(distanceMeters(here, own[0].start))}` })}${unfolded.includes(t.id) && html`<div class="nested">${own.map(p => html`<${PlaceRow} key=${p.id} p=${p} here=${here} onOpen=${onOpen}/>`)}</div>`}</div>`; })}
+    ${lanes.length > 0 && !(unfolded && byPerson) && html`<div>${Fold({ id: LANES, badge: html`<${LaneBadge}/>`, label: `Przejezdne trasy (${lanes.length})`, detail: `Do sprawdzenia: ${lanes.filter(l => laneState(l) === NEW).length}` })}${unfolded.includes(LANES) && html`<div class="nested">${lanes.map(LaneRow)}</div>`}</div>`}<//>`;
 }
 const NO_LANES = [];
 

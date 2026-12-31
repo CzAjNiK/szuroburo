@@ -121,6 +121,15 @@ function link(site, facebook) {
 }
 
 /** Mała kopia JPEG. Zapis od nowa usuwa dane aparatu, w tym położenie GPS. */
+/** Kwadrat ze środka zdjęcia w base64; zapis od nowa usuwa dane aparatu, w tym położenie. */
+export async function shrinkAvatar(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image(); img.src = url; await img.decode(); const w = img.naturalWidth, h = img.naturalHeight, side = Math.min(w, h); if (!side) throw new Error('To nie jest zdjęcie');
+    const c = document.createElement('canvas'); c.width = c.height = 192; c.getContext('2d').drawImage(img, (w - side) / 2, (h - side) / 2, side, side, 0, 0, 192, 192);
+    for (let q = 85; ; q -= 15) { const text = c.toDataURL('image/jpeg', q / 100).split(',')[1]; if (text.length <= 40000 || q < 30) return text; }
+  } finally { URL.revokeObjectURL(url); }
+}
 export async function shrinkPhoto(file) {
   const url = URL.createObjectURL(file);
   try {

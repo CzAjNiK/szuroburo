@@ -170,6 +170,24 @@ export function riddenPieces(points) {
   }
   out.push(part); return out.map(l => l.map(p => pos(p.lat, p.lon))).filter(l => l.length > 1 && lineLength(l) >= 50);
 }
+/** Fragmenty śladu, których jeszcze nie ma wśród [known]; krótkie różnice to tylko niedokładność GPS. */
+export function freshRuns(points, known, near = 15) {
+  if (points.length < 2) return [];
+  const grid = new Map(), cell = v => Math.floor(v * 4000), at = (a, b) => `${a}:${b}`;
+  const range = l => { let a = 90, b = -90, c = 180, d = -180; for (const p of l) { a = Math.min(a, p.lat); b = Math.max(b, p.lat); c = Math.min(c, p.lon); d = Math.max(d, p.lon); } return [a, b, c, d]; }, [s, n, w, e] = range(points), pad = .0005;
+  const close = l => { const [a, b, c, d] = range(l); return b > s - pad && a < n + pad && d > w - pad && c < e + pad; };
+  for (const l of known) if (close(l)) for (const p of everyMeters(l, 10)) { const k = at(cell(p.lat), cell(p.lon)); grid.has(k) ? grid.get(k).push(p) : grid.set(k, [p]); }
+  const seen = points.map(p => { const y = cell(p.lat), x = cell(p.lon); for (let a = y - 1; a <= y + 1; a++) for (let b = x - 1; b <= x + 1; b++) if (grid.get(at(a, b))?.some(q => distanceMeters(p, q) <= near)) return true; return false; });
+  const runs = value => { const out = []; for (let i = 0, j; i < seen.length; i = j) { for (j = i; j < seen.length && seen[j] === seen[i];) j++; if (seen[i] === value) out.push([Math.max(0, i - 1), Math.min(seen.length - 1, j), i, j]); } return out; };
+  const flip = (value, limit, inner) => { for (const [a, b, i, j] of runs(value)) if (lineLength(points.slice(a, b + 1)) < limit && !(inner && (i === 0 || j === seen.length))) seen.fill(!value, i, j); };
+  flip(false, 60, false); flip(true, 150, true);
+  return runs(false).map(([a, b]) => points.slice(a, b + 1)).filter(l => lineLength(l) >= 50);
+}
+/** Odcinki do wspólnej bazy: bez 200 m wokół początku i końca jazdy, żeby nie zdradzać domu, i bez dróg, które już w niej są. */
+export function shareable(points, ends, known) {
+  const parts = [[]]; for (const p of points) if (ends.some(e => distanceMeters(e, p) < 200)) { if (parts[parts.length - 1].length) parts.push([]); } else parts[parts.length - 1].push(p);
+  return parts.flatMap(riddenPieces).flatMap(l => freshRuns(l, known));
+}
 export const stopDistance = (stop, p) => stop.length < 2 ? distanceMeters(stop[0], p) : new RouteGeometry(stop).match(p)?.distance ?? distanceMeters(stop[0], p);
 export function remainingVia(via, route, along, here) {
   return via.map(stop => {

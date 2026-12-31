@@ -56,6 +56,12 @@ const required = o => { const s = session(o); if (!s) throw new CommunityError('
 const verify = async (type, email, token) => required(await call('POST', 'verify', { type, email, token: token.trim() }));
 const iso = at => new Date(at).toISOString();
 
+/** Avatary znanych osób: id użytkownika → JPEG w base64. */
+export const faces = new Map();
+export function showFaces(list) { faces.clear(); for (const o of list || []) if (/^\/9j\/[\w+/]+=*$/.test(o.avatar || '')) faces.set(o.id, o.avatar); }
+/** Ile elementów mapy dodała każda osoba, według ostatnio pobranych danych. */
+export function addedCounts(o) { const n = {}; for (const x of [...o?.places || [], ...o?.routes || [], ...o?.roads || []]) if (x.author_id) n[x.author_id] = (n[x.author_id] || 0) + 1; return n; }
+
 export const api = {
   /** Zwraca sesję albo null, gdy trzeba najpierw potwierdzić adres kodem z e-maila. */
   signUp: async (email, password, nick, level) => session(await call('POST', 'signup', { email, password, data: { nick, riding_level: level } })),
@@ -73,6 +79,12 @@ export const api = {
     const members = await rows(s, `group_members?select=user_id,role,profiles(nick,riding_level)&group_id=eq.${own.group_id}&order=joined_at`);
     return { id: own.group_id, name: own.groups?.name || '', members: members.map(m => ({ userId: m.user_id, nick: m.profiles?.nick?.trim() || 'Rider', level: m.profiles?.riding_level ?? 2, admin: m.role === 'admin' })) };
   },
+  /** Avatary własny i ekipy; baza bez tej migracji ma dalej pokazywać mapę. */
+  async avatars(s) { try { return await rows(s, 'profiles?select=id,avatar&avatar=not.is.null'); } catch (e) { if (e.status === 400 || e.status === 404) return []; throw e; } },
+  async setAvatar(s, avatar) {
+    try { await request('PATCH', `rest/v1/profiles?id=eq.${s.userId}`, { avatar }, s.accessToken); }
+    catch (e) { throw ['PGRST204', '42703', '42501'].includes(e.code) ? new CommunityError('Serwer ekipy nie obsługuje jeszcze avatarów. Admin musi uruchomić aktualizację bazy danych.', 'old_server', e.status) : e; }
+  },
   createCrew: (s, name) => rpc(s, 'create_group', { group_name: name }),
   async joinCrew(s, code) {
     const status = (await rpc(s, 'join_group', { invite_code: code }))?.status;
@@ -87,14 +99,15 @@ export const api = {
   /** Surowe dane mapy; w tej samej postaci trafiają do pamięci offline. */
   async crewMap(s, id) {
     const who = 'user_id,profiles(nick)', base = 'id,name,start_lat,start_lon,track_path,author_id,author:profiles!author_id(nick)';
-    const [places, routes, photos, roads] = await Promise.all([
+    const [places, routes, photos, roads, avatars] = await Promise.all([
       rows(s, `places?select=${base},type,description,end_lat,end_lon,length_m,climb_completions(${who},first_at),best_laps(${who},best_ms,achieved_at,bike),ratings(${who},stars,comment)&group_id=eq.${id}&order=created_at.desc`),
       rows(s, `shared_routes?select=${base},distance_m&group_id=eq.${id}&order=created_at.desc`),
       optional(rows(s, 'place_photos?select=place_id,user_id,path')),
-      optional(rows(s, `crew_roads?select=id,name,points,length_m,author_id,author:profiles!author_id(nick),road_checks(${who},passable,checked_at)&group_id=eq.${id}&order=created_at.desc`))
+      optional(rows(s, `crew_roads?select=id,name,points,length_m,author_id,author:profiles!author_id(nick),road_checks(${who},passable,checked_at)&group_id=eq.${id}&order=created_at.desc`)),
+      api.avatars(s)
     ]);
     const by = new Map(photos.map(p => [p.place_id, p])); places.forEach(p => { if (by.has(p.id)) p.photo = by.get(p.id); });
-    return { places, routes, roads };
+    return { places, routes, roads, avatars };
   },
   addPlace(s, crewId, p) {
     const o = { id: p.id, group_id: crewId, name: p.name, start_lat: p.start.lat, start_lon: p.start.lon, track_path: p.trackPath ?? null }, route = p.type === 'route';
@@ -112,6 +125,11 @@ export const api = {
   addLane: (s, crewId, l) => request('POST', 'rest/v1/crew_roads', { id: l.id, group_id: crewId, name: l.name, points: lanePoints(l.points), length_m: l.lengthM }, s.accessToken),
   checkLane: (s, road, ok, at) => rpc(s, 'check_road', { road, ok, seen_at: iso(at) }),
   deleteLane: (s, id) => request('DELETE', `rest/v1/crew_roads?id=eq.${id}`, null, s.accessToken),
+  /** Serwer oddaje najwyżej 1000 wierszy naraz. */
+  async rideIds(s, crewId) { const out = []; for (;;) { const a = await rows(s, `crew_rides?select=id&group_id=eq.${crewId}&order=id&limit=1000&offset=${out.length}`); out.push(...a.map(r => r.id)); if (a.length < 1000) return out; } },
+  rides: async (s, ids) => each(await rows(s, `crew_rides?select=id,points&id=in.(${ids.join(',')})`), r => ({ id: r.id, points: r.points.map(([lat, lon]) => ({ lat: +lat, lon: +lon })) })).filter(r => r.points.length > 1),
+  addRide: (s, crewId, r) => request('POST', 'rest/v1/crew_rides', { id: r.id, group_id: crewId, points: lanePoints(r.points), length_m: r.lengthM }, s.accessToken),
+  forgetRides: (s, ids) => rpc(s, 'forget_rides', { ids }),
   uploadTrack: (s, path, gpx) => exchange('POST', `storage/v1/object/tracks/${path}`, gpx, 'application/gpx+xml', s.accessToken),
   downloadTrack: async (s, path) => new TextDecoder().decode(await exchange('GET', `storage/v1/object/authenticated/tracks/${path}`, null, '', s.accessToken)),
   deleteTrack: (s, path) => exchange('DELETE', `storage/v1/object/tracks/${path}`, null, '', s.accessToken),
@@ -140,7 +158,7 @@ export const account = {
   open: s => store.set({ session: s }),
   /** Po wylogowaniu znika też zapamiętana mapa ekipy; niewysłane ślady i zdjęcia zostają. */
   async close() {
-    store.clear(); await Files.remove(CACHE);
+    store.clear(); await Files.remove(CACHE); await Files.remove(RIDES_CACHE);
     const keep = new Set(queue.pendingIds()); for (const k of await Files.keys(TRACK)) if (!keep.has(k.slice(TRACK.length))) await Files.remove(k);
     await queue.trimPhotos(new Set());
   },
@@ -148,7 +166,7 @@ export const account = {
 };
 
 /** Poza kopią zapasową, bo to dane całej ekipy. */
-export const CACHE = 'crew:map';
+export const CACHE = 'crew:map', RIDES_CACHE = 'crew:rides';
 const TRACK = 'crew:track:', PHOTO = 'crew:photo:';
 export const trackKeyOf = key => TRACK + key;
 export const photoKeyOf = id => PHOTO + id;

@@ -1,4 +1,5 @@
 // Kopia zapasowa w tym samym pliku ZIP co na Androidzie, więc dane przechodzą w obie strony. Odpowiednik: Backup.kt
+import { MEMORY, LIVE } from './rides.js';
 import { prefs, tx, req } from './db.js';
 import { Tracks, RideClock, row as pointRow } from './tracks.js';
 import { parseGarage, rawGarage, restoreGarage } from './garage.js';
@@ -58,7 +59,7 @@ export const Backup = {
     const raw = rawGarage(); if (!raw) throw new Error('Garaż jest jeszcze pusty');
     const zip = new Zip(); await zip.add('backup.json', JSON.stringify({ format: FORMAT, created: Date.now() })); await zip.add('garage.json', raw);
     await zip.add('settings.json', JSON.stringify(Object.fromEntries(SETTINGS.map(n => [n, encode(prefs(n).all())]))));
-    for (const r of Tracks.records()) if (r.status !== 'recording') { await zip.add(`tracks/${r.id}.json`, JSON.stringify(Tracks.meta(r.id))); await zip.add(`tracks/${r.id}.jsonl`, lines(await Tracks.points(r.id))); const pois = await Tracks.pois(r.id); if (pois.length) await zip.add(`tracks/${r.id}-poi.jsonl`, lines(pois)); }
+    for (const r of Tracks.records()) if (r.status !== 'recording' && r.status !== LIVE) { await zip.add(`tracks/${r.id}.json`, JSON.stringify(Tracks.meta(r.id))); await zip.add(`tracks/${r.id}.jsonl`, lines(await Tracks.points(r.id))); const pois = await Tracks.pois(r.id); if (pois.length) await zip.add(`tracks/${r.id}-poi.jsonl`, lines(pois)); }
     return zip.finish();
   },
   /** Sprawdza kopię, nie ruszając obecnych danych: {bikes, services, notes, tracks, created}. */
@@ -70,7 +71,7 @@ export const Backup = {
     if (!garage.bikes.length) throw new Error('Kopia nie zawiera żadnego motocykla');
     const ids = [...files.keys()].filter(n => /^tracks\/.*\.json$/.test(n)).map(n => TRACK.exec(n)[1]), metas = [];
     for (const id of ids) { const o = await read(`tracks/${id}.json`, 'Trasa w kopii jest uszkodzona'); if (o.id !== id) throw new Error('Trasa w kopii jest uszkodzona'); metas.push(o); }
-    return { bikes: garage.bikes.length, services: garage.services.length, notes: garage.notes.length, tracks: ids.length, created: +meta.created || 0, raw, metas, files };
+    return { bikes: garage.bikes.length, services: garage.services.length, notes: garage.notes.length, tracks: metas.filter(o => o.status !== MEMORY).length, created: +meta.created || 0, raw, metas, files };
   },
   /** Zastępuje dane przygotowaną kopią. Dawny garaż zostaje w „data_before_restore”; trasy podmienia jedna transakcja, więc przerwanie niczego nie psuje. */
   async restore({ raw, metas, files }) {

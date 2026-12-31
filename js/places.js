@@ -2,7 +2,7 @@
 import { html, useState, useEffect, useMemo, useApp, useBack, useAsync, Icon, Btn, IconBtn, MapButton, Field, Progress, Switch, Dialog, Confirm, Sheet, PlaceBadge, Stars, Portal, pickFile, openLink, COLORS } from './ui.js';
 import { RouteMap, DrawLayer, Compass, roadsUrl } from './map.js';
 import { crew, READY, SIGNED, NO_CREW, LIMITS } from './crew.js';
-import { PLACE, PLACE_TYPES, laneState, NEW, OPEN, BLOCKED, starsOf, completedBy, genitive } from './community.js';
+import { faces, PLACE, PLACE_TYPES, laneState, NEW, OPEN, BLOCKED, starsOf, completedBy, genitive } from './community.js';
 import { distanceMeters, lineLength, extendLane } from './geo.js';
 import { distanceLabel, lapLabel, changed } from './settings.js';
 import { spotKind } from './spots.js';
@@ -54,7 +54,7 @@ export function PlaceSheet({ place, fix, track, onDismiss, onGuide, onTrack, onS
       ${type.spot && !done && html`<${Btn} class="wide" icon="flag" disabled=${!near || crew.waitingFor(place)} onClick=${() => crew.visit(place)}>Zalicz miejsce<//>${!near && html`<p class="small muted">Zaliczysz, gdy GPS pokaże Cię do ${type.visitRadius} m od punktu.</p>`}`}`}
     ${done && !place.pending && html`<${RatingForm} key=${place.id} place=${place}/>`}
     ${comments.length > 0 && html`<hr/><b class="title">Komentarze</b>${comments.map(r => html`<div><b>${r.nick} • ★ ${r.stars}</b><p class="muted">${r.comment}</p></div>`)}`}
-    ${place.author && html`<p class="small muted">Dodane przez: ${place.author}</p>`}
+    <${Author} of=${place}/>
     ${crew.canChange(place) ? html`<div class="row wrap">${!route && !place.pending && html`<${Btn} kind="text" disabled=${crew.busy} onClick=${() => setOpen('edit')}>Nazwa i opis<//>`}${!route && place.trackPath && !place.pending && html`<${Btn} kind="text" disabled=${crew.busy} onClick=${() => { crew.fixing = place; changed(); }}>Popraw ślad<//>`}<${Btn} kind="text" danger disabled=${crew.busy} onClick=${() => setOpen('delete')}>Usuń z mapy<//></div>` : html`<p class="small muted">Zmienić lub usunąć może tylko osoba, która dodała, albo admin.</p>`}
     <//>
     ${open === 'limits' && html`<${LimitDialog} onDismiss=${close} onStart=${l => { close(); onAttempt(l); }}/>`}${open === 'edit' && html`<${EditDialog} place=${place} onDismiss=${close}/>`}
@@ -97,6 +97,13 @@ export function LaneEditor({ center, accent, onClose, onSaved }) {
       ${problem && html`<p class="late">${problem}</p>`}${!drawing && html`<${Field} label="Nazwa" value=${name} onInput=${setName} max=${60}/><${Switch} label="Droga już przejechana" detail="Od razu będzie oznaczona jako przejezdna" on=${ridden} onChange=${setRidden}/>
       <div class="row two"><${Btn} kind="outline" onClick=${onClose}>Anuluj<//><${Btn} disabled=${crew.state !== READY || !name.trim() || length < 20 || length > 20000} onClick=${() => { crew.addLane(name, line, length, ridden); onSaved(); }}>Udostępnij<//></div>`}</section></div>`;
 }
+const TINTS = ['#C2410C', '#0E8FA8', '#7C3AED', '#15803D', '#BE185D', '#1D4ED8', '#A16207', '#475569'];
+/** Avatar osoby, a gdy go nie ma, jej inicjał na stałym kolorze. */
+export function Face({ id, nick, size = 40 }) {
+  const image = faces.get(id), text = nick?.trim() || '?', tint = TINTS[[...id || text].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7) % TINTS.length];
+  return html`<span class="face" aria-hidden="true" style=${{ width: size + 'px', height: size + 'px', fontSize: size * .44 + 'px', background: tint }}>${image ? html`<img src=${'data:image/jpeg;base64,' + image} alt=""/>` : [...text][0].toUpperCase()}</span>`;
+}
+const Author = ({ of }) => of.author && html`<div class="row"><${Face} id=${of.authorId} nick=${of.author} size=${32}/><small class="muted">Dodane przez: ${of.author}${of.authorId === crew.userId && ' (Ty)'}</small></div>`;
 export function LaneSheet({ lane, legal, onDismiss, onGuide }) {
   const [deleting, setDeleting] = useState(false), allowed = crew.allowed.has(lane.id), state = laneState(lane);
   return html`<${Sheet} onDismiss=${onDismiss} label=${lane.name}><b class="big">${lane.name}</b><p class="muted">Przejezdne trasy • ${distanceLabel(lane.lengthM)}</p><b class=${`title ${{ [OPEN]: 'good', [BLOCKED]: 'late', [NEW]: 'soon' }[state]}`}>${state}</b>
@@ -106,7 +113,7 @@ export function LaneSheet({ lane, legal, onDismiss, onGuide }) {
     <b class="title">Da się przejechać?</b><div class="row two"><${Btn} kind="tonal" onClick=${() => crew.checkLane(lane, true)}>Przejezdna<//><${Btn} kind="outline" onClick=${() => crew.checkLane(lane, false)}>Nieprzejezdna<//></div><p class="small muted">Gdy przejedziesz całą drogę z włączoną aplikacją, potwierdzi się sama.</p>
     ${lane.checks.map(c => html`<div class="row"><span class="grow">${c.nick}${c.userId === crew.userId && ' (Ty)'}<small class="muted">${dayText(c.at)}</small></span><span class=${c.passable ? 'good' : 'late'}>${c.passable ? 'Przejechane' : 'Nie da się'}</span></div>`)}<hr/>
     <${Switch} label="Wiem, że wolno tędy jechać" detail="Tylko u Ciebie: droga robi się zielona i działa w trybie „Legalnie”. Ekipa potwierdza samą przejezdność." on=${allowed} onChange=${on => crew.allowLane(lane, on)}/>
-    ${lane.author && html`<p class="small muted">Dodane przez: ${lane.author}</p>`}${crew.error && html`<p class="late">${crew.error}</p>`}${crew.canChange(lane) && html`<div><${Btn} kind="text" danger disabled=${crew.busy} onClick=${() => setDeleting(true)}>Usuń z mapy<//></div>`}<//>
+    <${Author} of=${lane}/>${crew.error && html`<p class="late">${crew.error}</p>`}${crew.canChange(lane) && html`<div><${Btn} kind="text" danger disabled=${crew.busy} onClick=${() => setDeleting(true)}>Usuń z mapy<//></div>`}<//>
     ${deleting && html`<${Confirm} title=${`Usunąć „${lane.name}”?`} text="Droga i jej potwierdzenia znikną z mapy całej ekipy." onDismiss=${() => setDeleting(false)} onConfirm=${() => { setDeleting(false); crew.deleteLane(lane, onDismiss); }}/>`}`;
 }
 export { useAsync };

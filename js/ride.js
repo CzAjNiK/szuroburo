@@ -184,9 +184,17 @@ export const ride = {
   },
   /** Wstawia punkt tam, gdzie najmniej wydłuża drogę, więc kolejność dodawania nie ma znaczenia. */
   guideThrough(p) {
-    const target = ride.planTarget, from = ride.fix?.pos; if (!target) return; if (!from) return toast('Czekam na sygnał GPS');
+    if (ride.guided) return ride.detour(p); const target = ride.planTarget, from = ride.fix?.pos; if (!target) return; if (!from) return toast('Czekam na sygnał GPS');
     if (ride.via.length >= MAX_VIA) return toast(`Trasa ma już ${MAX_VIA} punktów pośrednich`); changeVia(insertStop(from, ride.via, target.pos, [p]));
   },
+  /** Cel jazdy, do którego można pojechać inną drogą; zapisany szlak ma swój przebieg, więc zmienia go tylko kreska. */
+  get detourTarget() { const s = ride.nav; return ride.attempt ? null : ride.pin ?? (s?.record.status === 'planned' ? { pos: s.points[s.points.length - 1], name: s.record.name } : null); },
+  /** W czasie jazdy kieruje przez wskazane miejsce do tego samego celu; zmianę można cofnąć. */
+  detour: p => (strokes = strokes.then(async () => {
+    const target = ride.detourTarget, session = ride.nav, from = ride.fix?.pos; if (!target) return; if (!from) return toast('Czekam na sygnał GPS');
+    const along = session?.navigator.phase === NavPhase.APPROACH ? session.navigator.joinMatch(from, null)?.along ?? 0 : lastAlong, before = session ? remainingVia(ride.via, session.navigator.geometry, along, from) : [];
+    if (before.length >= MAX_VIA) return toast(`Trasa ma już ${MAX_VIA} punktów pośrednich`); await redrive(from, flat(target.pos), insertStop(from, before, target.pos, [p]));
+  }).catch(() => toast('Nie udało się zmienić trasy'))),
   /**
    * Prowadzi po kresce narysowanej na mapie; reach to dokładność palca w metrach. Bez celu trasa kończy się tam, gdzie kreska,
    * a podczas jazdy zmienia trwającą trasę. Kreski idą po kolei, bo dopasowanie do dróg trwa chwilę.
@@ -297,8 +305,8 @@ async function compute(from, to, via) {
   try { const route = await ask('route', { from: flat(from), to: flat(to), via: via.map(s => s.map(flat)), ...await roadsFor([from, to], wanted) }); if (route && !via.some(s => s.length < 2)) { route.points = unhook(route.points, 3, 60); route.lengthM = lineLength(route.points); } return route ? [route, ''] : [null, legal ? 'Nie znalazłem legalnej drogi do tego punktu. Możesz wybrać „Dowolnie”.' : 'Na mapie nie ma drogi do tego punktu.']; }
   catch (e) { return [null, e.message || 'Nie udało się policzyć trasy.']; }
 }
-/** Drogi, których nie ma na mapie: potwierdzone przez ekipę i przejechane przez użytkownika. */
-async function roadsFor(points, wanted, except) { return { legal: ride.legalRoutes, lanes: lanePaths(ride.lanes, ride.allowed, wanted), own: await knownRides(points, 30000, except) }; }
+/** Drogi, których nie ma na mapie: potwierdzone przez ekipę, przejechane i wszystkie trasy dodane na mapie ekipy, także z rodzajów ukrytych w legendzie. */
+async function roadsFor(points, wanted, except) { return { legal: ride.legalRoutes, lanes: lanePaths(ride.lanes, ride.allowed, wanted), own: [...await knownRides(points, 30000, except), ...(await crew.trails(crew.places)).map(t => ({ id: `ekipa:${t.place.id}`, points: t.line }))] }; }
 /** Drogi z przejazdów: własnych oraz ze wspólnej bazy ekipy. */
 async function knownRides(around, reach, except) { return [...await ownRides(around, reach, except), ...rideBase.lines().filter(l => around.some(p => l.points.some(q => distanceMeters(p, q) <= reach)))]; }
 /** Trasy z okolicy potwierdzone przez użytkownika i, o ile tego nie wyłączył, przejechane. */

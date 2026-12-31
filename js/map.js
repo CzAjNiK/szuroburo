@@ -94,22 +94,53 @@ const TOWN = { CITY: [19, 9], TOWN: [17, 9.5], VILLAGE: [14, 11.5], HAMLET: [12,
 
 class Controller {
   constructor(box, canvas) {
-    registerTiles(); this.canvas = canvas; this.props = {}; this.shown = null; this.goal = null; this.autoZoom = null; this.band = 0; this.fitted = null; this.fit = 0; this.center = -1; this.following = false; this.hits = [];
+    registerTiles(); this.canvas = canvas; this.props = {}; this.shown = null; this.goal = null; this.autoZoom = null; this.band = 0; this.fitted = null; this.fit = 0; this.center = -1; this.following = false; this.turned = 0; this.hits = [];
     this.roads = new Map(); this.asked = ''; this.town = new Map();
     const m = this.map = new window.maplibregl.Map({ container: box, style: structuredClone(STYLE), center: [19.3, 52], zoom: 4.8, minZoom: 1, maxZoom: 19 - Z + 1.5, maxPitch: 60, attributionControl: false, dragPan: true, fadeDuration: 0, pitchWithRotate: false });
     m.on('load', () => { this.ready = true; this.drawn = null; this.update(this.props); this.cells(); });
     m.on('render', () => this.paint()); m.on('moveend', () => this.cells()); m.on('error', () => { });
     m.on('styleimagemissing', e => this.townImage(e.id));
     for (const e of ['dragstart', 'zoomstart', 'rotatestart', 'pitchstart']) m.on(e, x => { if (x.originalEvent) { this.fitted = null; this.props.onManualMove?.(); } });
-    m.on('click', e => this.tap(e.point, e.lngLat)); this.longPress(box);
+    // Pochylenie należy do widoku 3D w nawigacji; ustawione palcami i tak znikało przy następnej pozycji.
+    m.touchPitch.disable();
+    m.on('click', e => this.tap(e.point, e.lngLat)); this.longPress(box); this.pinch(box);
   }
   /** iOS nie zgłasza długiego naciśnięcia, więc mierzymy je sami. */
   longPress(box) {
-    let timer = 0, at = null; const stop = () => { clearTimeout(timer); timer = 0; }, fire = (x, y) => { const p = this.map.unproject([x, y]); this.props.onLongPress?.({ lat: p.lat, lon: p.lng }); };
-    box.addEventListener('touchstart', e => { stop(); if (e.touches.length !== 1) return; const t = e.touches[0], r = box.getBoundingClientRect(); at = [t.clientX, t.clientY]; timer = setTimeout(() => { timer = 0; fire(at[0] - r.left, at[1] - r.top); }, 550); }, { passive: true });
+    let timer = 0, at = null; const stop = this.stopPress = () => { clearTimeout(timer); timer = 0; }, fire = (x, y) => { this.pressed = true; const p = this.map.unproject([x, y]); this.props.onLongPress?.({ lat: p.lat, lon: p.lng }); };
+    box.addEventListener('touchstart', e => { stop(); this.pressed = false; if (e.touches.length !== 1) return; const t = e.touches[0], r = box.getBoundingClientRect(); at = [t.clientX, t.clientY]; timer = setTimeout(() => { timer = 0; fire(at[0] - r.left, at[1] - r.top); }, 550); }, { passive: true });
     box.addEventListener('touchmove', e => { const t = e.touches[0]; if (timer && Math.hypot(t.clientX - at[0], t.clientY - at[1]) > 10) stop(); }, { passive: true });
     for (const e of ['touchend', 'touchcancel']) box.addEventListener(e, stop, { passive: true });
+    box.addEventListener('mousedown', () => { if (!('ontouchstart' in window)) this.pressed = false; });
     this.map.on('contextmenu', e => { if (e.originalEvent.pointerType !== 'touch' && !('ontouchstart' in window)) fire(e.point.x, e.point.y); });
+  }
+  /** Dwa palce w czasie śledzenia: przybliżenie i obrót wokół motocykla, bez wyłączania śledzenia. */
+  pinch(box) {
+    let own = false, last = null, twist = 0, turning = false, start = 0, sum = 0;
+    const read = e => { const [a, b] = e.touches; return { span: Math.hypot(b.clientX - a.clientX, b.clientY - a.clientY), angle: Math.atan2(b.clientY - a.clientY, b.clientX - a.clientX) * 180 / Math.PI }; }, take = e => { e.stopPropagation(); if (e.cancelable) e.preventDefault(); };
+    const on = (name, f) => box.addEventListener(name, f, { capture: true, passive: false });
+    on('touchstart', e => {
+      this.touching = true; if (e.touches.length === 1) own = false;
+      if (!own && e.touches.length === 2 && this.following && this.shown) { own = true; start = this.map.getZoom(); twist = sum = 0; turning = false; this.stopPress(); this.map.stop(); }
+      if (own) { take(e); last = null; }
+    });
+    on('touchmove', e => {
+      if (!own) return; take(e); if (e.touches.length !== 2) return; const now = read(e);
+      if (last && this.shown) {
+        const step = angleDifference(last.angle, now.angle); let turn = 0; if (Math.abs(step) < 20) { twist += step; if (turning || Math.abs(twist) > 12) { turning = true; turn = step; } }
+        if (now.span && last.span) sum += Math.log2(now.span / last.span);
+        // Sam obrót nie wyłącza samoczynnego przybliżenia.
+        if (Math.abs(sum) > .05) this.around(start + sum, turn); else { start = this.map.getZoom(); this.around(null, turn); }
+      }
+      last = now;
+    });
+    const end = e => { last = null; if (e.touches.length) return; this.touching = false; if (own && this.turned && Math.abs(angleDifference(0, this.turned)) < 8) { this.turned = 0; if (this.shown) this.place(this.shown); } };
+    on('touchend', end); on('touchcancel', end);
+  }
+  /** Przybliżenie (null zostawia obecne) i obrót w stopniach z motocyklem w tym samym miejscu ekranu. */
+  around(zoom, turn) {
+    const m = this.map, cam = this.shown, free = cam.heading == null && !this.props.north; if (zoom != null) this.autoZoom = null; if (turn && !free) this.turned -= turn;
+    this.place(cam, zoom == null ? null : clamp(zoom, m.getMinZoom(), m.getMaxZoom()), free ? m.getBearing() - turn : null);
   }
   get height() { return this.map.getContainer().clientHeight; }
   get width() { return this.map.getContainer().clientWidth; }
@@ -153,11 +184,17 @@ class Controller {
     if (follow && position) {
       const recenter = this.center !== p.centerRequest; this.center = p.centerRequest;
       if (recenter && m.getZoom() < 16.5 - Z) m.easeTo({ zoom: 17.5 - Z, duration: 0 });
-      if (recenter || !this.following) this.autoZoom = m.getZoom();
+      if (this.north !== !!p.north) { this.north = !!p.north; this.turned = 0; }
+      if (recenter || !this.following) { this.autoZoom = m.getZoom(); this.turned = 0; }
       const zoom = c.navigating && p.speed != null ? this.speedZoom(p.speed) + (p.zoomOffset || 0) + (this.tilted ? TILT_ZOOM : 0) : null;
-      this.aim({ lat: position.lat, lon: position.lon, heading: c.heading ?? null, zoom }, recenter || !this.following || !c.navigating);
-    } else { cancelAnimationFrame(this.frame); this.goal = this.shown = null; if (this.map.getPitch() > 0 && !m.isMoving()) m.easeTo({ pitch: 0, duration: 0 }); }
+      this.aim({ lat: position.lat, lon: position.lon, heading: c.heading ?? null, zoom }, recenter || !this.following || !c.navigating, recenter);
+    } else { cancelAnimationFrame(this.frame); this.goal = this.shown = null; if (m.getPitch() > 0 && !m.isMoving() && !this.touching) this.flatten(position); }
     this.following = follow;
+  }
+  /** Po wyjściu z widoku 3D motocykl zostaje tam, gdzie było go widać, a gdy jest poza ekranem, zostaje środek widoku. */
+  flatten(position) {
+    const m = this.map, q = position && m.project(lonLat(position)), seen = q && q.x > 0 && q.y > (this.props.top || 0) && q.x < this.width && q.y < this.height - (this.props.bottom || 0);
+    m.easeTo({ pitch: 0, duration: 0 }); if (seen) m.easeTo({ center: lonLat(position), offset: [q.x - this.width / 2, q.y - this.height / 2], duration: 0 });
   }
   fitTo(all, top, bottom) {
     const m = this.map, lats = all.map(p => p.lat), lons = all.map(p => p.lon), low = a => a.reduce((x, y) => Math.min(x, y)), high = a => a.reduce((x, y) => Math.max(x, y)), W = this.width, H = this.height;
@@ -171,24 +208,27 @@ class Controller {
     return [18.5, 17.8, 17.1, 16.4][this.band] - Z;
   }
   /** Płynnie przesuwa kamerę do nowej pozycji zamiast skakać co sekundę. */
-  aim(wanted, jump) {
+  aim(wanted, jump, force) {
+    // Każde ustawienie kamery przerywa gest, więc póki palec leży na mapie, kamera czeka.
+    if (this.touching && this.shown && !force) { cancelAnimationFrame(this.frame); this.moving = false; this.goal = null; return; }
     const from = this.shown, same = this.goal && ['lat', 'lon', 'heading', 'zoom'].every(k => this.goal[k] === wanted[k]);
     if (same && from && !jump) { if (!this.moving) this.place(from); return; }
     this.goal = wanted; cancelAnimationFrame(this.frame); this.moving = false;
     if (jump || !from || !this.width || document.hidden || distanceMeters(from, wanted) > 150) return this.place(wanted);
     const turn = from.heading != null && wanted.heading != null ? angleDifference(from.heading, wanted.heading) : 0, zoomFrom = this.autoZoom ?? wanted.zoom, start = performance.now(); this.moving = true;
     const step = now => {
+      if (this.touching) { this.moving = false; this.goal = null; return; }
       const k = clamp((now - start) / 500, 0, 1), t = 1 - (1 - k) ** 2;
       this.place({ lat: from.lat + (wanted.lat - from.lat) * t, lon: from.lon + (wanted.lon - from.lon) * t, heading: wanted.heading == null ? null : (wanted.heading - turn * (1 - t) + 360) % 360, zoom: wanted.zoom == null ? null : zoomFrom + (wanted.zoom - zoomFrom) * t });
       if (k < 1) this.frame = requestAnimationFrame(step); else this.moving = false;
     };
     this.frame = requestAnimationFrame(step);
   }
-  place(cam) {
+  place(cam, wantedZoom = null, wantedBearing = null) {
     const m = this.map, p = this.props, top = p.top || 0, bottom = p.bottom || 0; this.shown = cam;
     if (this.autoZoom != null && Math.abs(this.autoZoom - m.getZoom()) > .05) this.autoZoom = null;
-    const zoom = cam.zoom != null && this.autoZoom != null ? cam.zoom : m.getZoom(), y = top + (this.height - top - bottom) * (cam.heading == null || p.north ? .5 : .84);
-    m.easeTo({ center: [cam.lon, cam.lat], zoom, bearing: p.north ? 0 : cam.heading ?? m.getBearing(), pitch: this.tilted ? TILT : 0, offset: [0, y - this.height / 2], duration: 0 });
+    const zoom = wantedZoom ?? (cam.zoom != null && this.autoZoom != null ? cam.zoom : m.getZoom()), base = p.north ? 0 : cam.heading, y = top + (this.height - top - bottom) * (cam.heading == null || p.north ? .5 : .84);
+    m.easeTo({ center: [cam.lon, cam.lat], zoom, bearing: wantedBearing ?? (base == null ? m.getBearing() : base + this.turned), pitch: this.tilted ? TILT : 0, offset: [0, y - this.height / 2], duration: 0 });
     if (this.autoZoom != null) this.autoZoom = m.getZoom();
   }
 
@@ -230,6 +270,12 @@ class Controller {
     }
   }
   tap(q) {
+    if (this.pressed) return;
+    // W planowaniu i w czasie jazdy ikony i szlaki są tłem; liczy się samo miejsce. Dwa szybkie dotknięcia to przybliżenie, a nie punkt.
+    if (this.props.onPoint) {
+      const again = this.tapped; clearTimeout(this.tapped); this.tapped = 0; if (again) return; const l = this.map.unproject(q);
+      this.tapped = setTimeout(() => { this.tapped = 0; if (!this.dead) this.props.onPoint?.({ lat: l.lat, lon: l.lng }); }, 280); return;
+    }
     const p = this.props, reach = 28, best = list => (list || []).map(h => [Math.hypot(h.x - q.x, h.y - q.y), h]).filter(a => a[0] <= reach).sort((a, b) => a[0] - b[0])[0]?.[1], c = p.content || {};
     if (p.onPeople && best(this.hits.people)) return p.onPeople(this.hits.people.filter(h => Math.hypot(h.x - q.x, h.y - q.y) <= reach).map(h => h.id).filter((id, i, all) => all.indexOf(id) === i));
     const place = best(this.hits.places); if (place && p.onPlaces) return p.onPlaces([...place.members]);
@@ -278,7 +324,7 @@ class Controller {
   geo(x, y) { const p = this.map.unproject([x, y]); return { lat: p.lat, lon: p.lng }; }
   /** Ustawia północ u góry po obróceniu mapy palcami. */
   north() { this.map.easeTo({ bearing: 0, pitch: 0, duration: 300 }); }
-  zoomBy(d) { this.map.easeTo({ zoom: this.map.getZoom() + d, duration: 200 }); }
+  zoomBy(d) { if (this.following && this.shown) this.around(this.map.getZoom() + d, 0); else this.map.easeTo({ zoom: this.map.getZoom() + d, duration: 200 }); }
   destroy() { this.dead = true; cancelAnimationFrame(this.frame); this.map.remove(); }
 }
 

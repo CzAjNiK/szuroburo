@@ -7,7 +7,7 @@ import { crew, LOADING } from './crew.js';
 import { PLACE, configured } from './community.js';
 import { hiddenKinds, rideSpots, spotLayers, updateSpots } from './spots.js';
 import { settings, OFF, changed, toast, kmLabel, distanceLabel, distanceUnit, distanceValue, speedUnit, speedValue } from './settings.js';
-import { NavPhase, RouteGeometry, RunPhase, angleDifference, bearingTo, distanceMeters, stopDistance, turnLabel } from './geo.js';
+import { NavPhase, RouteGeometry, RunPhase, angleDifference, bearingTo, distanceMeters, lineLength, slackMeters, stopDistance, turnLabel } from './geo.js';
 import { SpotSheet, LaneSheet, MapTools } from './places.js';
 import { AttemptPanel, AttemptSummary } from './trace.js';
 import { routeLabel, stampText, FullscreenButton, useFullscreen, useHeight } from './gta.js';
@@ -57,17 +57,26 @@ function FullscreenBar() {
 }
 const EndNav = () => html`<${Btn} kind="tonal" icon="close" onClick=${ride.stopNavigation}>Zakończ<//>`;
 const DrawButton = ({ onDraw, children }) => html`<${Btn} kind="outline" class="wide" icon="edit" onClick=${onDraw}>${children}<//>`;
+/** Dozwolone odchylenie od narysowanej linii, w procentach długości trasy. */
+const SLACKS = [0, 1, 3, 5];
+/** Rysowanie, a przy trasie z narysowanym odcinkiem także jej potwierdzenie dla planera. */
+function DrawRow({ onDraw, label, short }) {
+  const [asking, setAsking] = useState(false), [name, setName] = useState(''), [slack, setSlack] = useState(3), state = ride.confirmable, close = () => setAsking(false), save = () => { close(); ride.confirmRoute(name, slack).catch(() => toast('Nie udało się zapisać trasy', true)); };
+  if (!state) return html`<${DrawButton} onDraw=${onDraw}>${label}<//>`;
+  return html`<div class="row two"><${Btn} kind="outline" icon="edit" onClick=${onDraw}>${short}<//><${Btn} kind="outline" icon="check" disabled=${state === 'saved'} onClick=${() => { setName(''); setSlack(3); setAsking(true); }}>${state === 'saved' ? 'Potwierdzona' : 'Potwierdź'}<//></div>
+    ${asking && html`<${Dialog} title="Zapisać jako potwierdzoną?" onDismiss=${close} actions=${html`<${Btn} kind="text" onClick=${close}>Anuluj<//><${Btn} onClick=${save}>Zapisz<//>`}><b class="accent">Potwierdzona do nawigowania • ${distanceLabel(lineLength(ride.route))}</b><p>Planer uzna cały jej przebieg za przejezdny, także w trybie „Legalnie”, i będzie nią sam prowadził. Potwierdź tylko drogę, którą da się przejechać i którą wolno Ci jeździć. Zostaje w tym telefonie, a usuniesz ją w „Trasy”.</p><b>Może odbiegać od kreski</b><div class="chips">${SLACKS.map(p => html`<${Chip} on=${p === slack} onClick=${() => setSlack(p)}>${p ? `${p}%` : 'Dokładnie'}<//>`)}</div><p class="small muted">${slack ? `Do ${distanceLabel(slackMeters(slack, lineLength(ride.route)))} od linii nawigacja uzna, że nadal jedziesz trasą, a po przejeździe poprawi linię według GPS.` : 'Zwykła dokładność, jak na drogach z mapy.'}</p><${Field} label="Nazwa (opcjonalnie)" value=${name} onInput=${setName} onEnter=${save}/><//>`}`;
+}
 function NavigationPanel({ onDraw }) {
   const { nav, navStatus: s, minutesLeft: min } = ride, total = nav.navigator.geometry.total;
   return html`<div class="row"><div class="grow clip"><b>${routeLabel(nav.record)}</b>${nav.reverse && html`<small class="muted">Kierunek odwrócony</small>`}</div><${EndNav}/></div><${Progress} value=${total > 0 ? (s?.along || 0) / total : 0}/>
-    <div class="stats"><${Stat} value=${speed()} label=${speedUnit()}/><${Stat} value=${distanceLabel(ride.toGoal)} label="do celu"/>${min ? html`<${Stat} value=${min < 60 ? min : `${Math.floor(min / 60)}:${String(min % 60).padStart(2, '0')}`} label=${min < 60 ? 'min do celu' : 'godz. do celu'}/>` : html`<${Stat} value=${distanceLabel(total)} label="cała trasa"/>`}</div><${DrawButton} onDraw=${onDraw}>Zmień trasę kreską<//>`;
+    <div class="stats"><${Stat} value=${speed()} label=${speedUnit()}/><${Stat} value=${distanceLabel(ride.toGoal)} label="do celu"/>${min ? html`<${Stat} value=${min < 60 ? min : `${Math.floor(min / 60)}:${String(min % 60).padStart(2, '0')}`} label=${min < 60 ? 'min do celu' : 'godz. do celu'}/>` : html`<${Stat} value=${distanceLabel(total)} label="cała trasa"/>`}</div><${DrawRow} onDraw=${onDraw} label="Zmień trasę kreską" short="Zmień"/>`;
 }
 const PinPanel = ({ pin, onDraw }) => html`<div class="row"><b class="grow clip">${pin.name}</b><${EndNav}/></div><div class="stats"><${Stat} value=${speed()} label=${speedUnit()}/><${Stat} value=${ride.fix ? distanceLabel(distanceMeters(ride.fix.pos, pin.pos)) : '–'} label="do celu"/><${Btn} kind="outline" onClick=${() => openLink(roadsUrl(pin.pos, pin.name))}>Drogami<//></div><${DrawButton} onDraw=${onDraw}>Narysuj drogę do celu<//>`;
 
 /** Punkty pośrednie i rysowanie: podpowiedź, a po zmianach ich liczba i cofanie. */
 function ViaRow({ onDraw }) {
   const drawn = ride.via.filter(s => s.length > 1).length, dots = ride.via.length - drawn;
-  return html`${!ride.via.length ? html`<p class="small muted">Przytrzymaj mapę, aby dodać punkt, albo narysuj przebieg palcem.</p>` : html`<div class="row"><span class="grow">${[dots && `Punkty pośrednie: ${dots}`, drawn && `Narysowane odcinki: ${drawn}`].filter(Boolean).join(' • ')}</span><${Btn} kind="text" onClick=${ride.undoVia}>Cofnij<//></div>`}<${DrawButton} onDraw=${onDraw}>Rysuj na mapie<//>`;
+  return html`${!ride.via.length ? html`<p class="small muted">Przytrzymaj mapę, aby dodać punkt, albo narysuj przebieg palcem.</p>` : html`<div class="row"><span class="grow">${[dots && `Punkty pośrednie: ${dots}`, drawn && `Narysowane odcinki: ${drawn}`].filter(Boolean).join(' • ')}</span><${Btn} kind="text" onClick=${ride.undoVia}>Cofnij<//></div>`}<${DrawRow} onDraw=${onDraw} label="Rysuj na mapie" short="Rysuj"/>`;
 }
 /** Podgląd trasy terenowej przed ruszeniem; prosta linia zostaje jako wyjście awaryjne. */
 function TerrainPanel({ onDraw }) {
@@ -108,7 +117,7 @@ const ActionRow = ({ onStop, onPoi, onRoutes }) => !ride.recordingId
   : html`<div class="row tall"><${Btn} class="grow" icon=${ride.paused ? 'play' : 'pause'} onClick=${() => ride.paused ? ride.resume() : ride.pause()}>${ride.paused ? 'Wznów' : 'Pauza'}<//><${Btn} class="grow" danger icon="stop" onClick=${onStop}>Stop<//><${IconBtn} class="tonal" icon="add_location" label="Dodaj punkt na trasie" onClick=${onPoi}/></div>`;
 
 function RouteCard({ record: r, onNavigate, onShow, onRename, onDelete, onShare }) {
-  const [menu, setMenu] = useState(false), near = ride.nearby.find(n => n.record.id === r.id), source = { imported: 'import', planned: 'wyznaczona', recovered: 'odzyskana' }[r.status] || stampText(r.started).slice(0, 10), item = (icon, text, f, danger) => html`<${Btn} kind="text" danger=${danger} icon=${icon} onClick=${() => { setMenu(false); f(); }}>${text}<//>`;
+  const [menu, setMenu] = useState(false), near = ride.nearby.find(n => n.record.id === r.id), source = { imported: 'import', planned: 'wyznaczona', recovered: 'odzyskana', confirmed: 'potwierdzona do nawigowania' }[r.status] || stampText(r.started).slice(0, 10), item = (icon, text, f, danger) => html`<${Btn} kind="text" danger=${danger} icon=${icon} onClick=${() => { setMenu(false); f(); }}>${text}<//>`;
   return html`<div class=${`card ${ride.loaded?.id === r.id ? 'selected' : ''}`}><div class="row"><div class="grow"><b>${routeLabel(r)}</b><small class="muted">${[kmLabel(r.distanceKm), r.durationMs > 0 && rideTime(r.durationMs), source].filter(Boolean).join(' • ')}</small>${near && html`<small class="good">W pobliżu • ${distanceLabel(near.distance)}</small>`}</div><${IconBtn} icon="more" label=${`Więcej: ${routeLabel(r)}`} onClick=${() => setMenu(!menu)}/></div>
     ${menu && html`<div class="menu">${item('edit', 'Zmień nazwę', onRename)}${item('upload', 'Eksportuj GPX', () => ride.export(r.id))}${onShare && item('pin', 'Udostępnij ekipie', onShare)}${item('delete', 'Usuń', onDelete, true)}</div>`}
     <div class="row two"><${Btn} icon="navigation" onClick=${onNavigate}>Nawiguj<//><${Btn} kind="outline" onClick=${onShow}>Pokaż na mapie<//></div></div>`;

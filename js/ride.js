@@ -2,10 +2,10 @@
 import { prefs } from './db.js';
 import { Tracks, RideClock } from './tracks.js';
 import { ask } from './tiles.js';
-import { rideBase, riddenLines, isRidden, closeMemory, MEMORY, LIVE } from './rides.js';
+import { rideBase, riddenLines, isRidden, closeMemory, correctConfirmed, MEMORY, LIVE, CONFIRMED } from './rides.js';
 import { simplify } from './router.js';
 import { changed, toast, settings, OFF, VIBRATION_LEVELS, distanceLabel, durationLabel } from './settings.js';
-import { distanceMeters, lineLength, RouteGeometry, RouteNavigator, NavPhase, shouldReverse, MAX_VIA, insertStop, addStroke, remainingVia, viaText, parseVia, everyMeters, LaneWatch } from './geo.js';
+import { distanceMeters, lineLength, RouteGeometry, RouteNavigator, NavPhase, shouldReverse, MAX_VIA, insertStop, addStroke, remainingVia, viaText, parseVia, everyMeters, LaneWatch, slackMeters } from './geo.js';
 import { lanePaths, PLACE } from './community.js';
 import { Attempt } from './crew.js';
 import { engineRuns } from './garage.js';
@@ -22,6 +22,8 @@ const savedPin = () => { const name = store.get('pinName'), pos = { lat: parseFl
 let moving = false, lastAlong = 0, offSince = 0, rerouted = 0, plan = null, viaPast = [], forced = null, nearKey = '', lastPoint = null, hiddenAt = 0, starting = false;
 /** Nazwa trasy narysowanej bez wskazania celu; jej celem jest koniec ostatniej kreski. */
 const DRAWN = 'Narysowana trasa', own = new Map(); let strokes = Promise.resolve(), pace = 0, paceTime = 0;
+/** Ostatnio potwierdzona trasa. */
+let confirmed = null, /** Potwierdzone trasy z dozwolonym odchyleniem: [{shape, slack}]. */ loose = []; const shapeKey = l => [l.length, l[0].lat, l[0].lon, l[l.length - 1].lat, l[l.length - 1].lon].join();
 const watch = new LaneWatch();
 const LONG = [0, 180], ALARM = [0, 350, 150, 350];
 
@@ -51,6 +53,16 @@ export const ride = {
   get toGoal() { return ride.nav ? ride.navStatus?.toGoal ?? ride.nav.navigator.geometry.total : ride.pin && ride.fix ? distanceMeters(ride.fix.pos, ride.pin.pos) : null; },
   /** Szacowany czas do celu w minutach, po minucie jazdy z tą prędkością. */
   get minutesLeft() { const left = ride.toGoal; return left != null && paceTime >= 60 && pace > 0 ? Math.max(1, Math.round(left / pace / 60)) : null; },
+  /** Trasa z narysowanym odcinkiem, którą można potwierdzić: 'new', 'saved' albo '' (nie ma czego). */
+  get confirmable() { const p = ride.route; return ride.pin || ride.attempt || ride.planning || ride.snapping || p.length < 2 || !ride.via.some(s => s.length > 1) ? '' : confirmed?.key === shapeKey(p) && ride.saved.some(r => r.id === confirmed.id) ? 'saved' : 'new'; },
+  /** Zapisuje całą trasę jako drogę, z której planer korzysta od tej chwili sam. */
+  async confirmRoute(name, slack = 0) {
+    const points = ride.route; if (ride.confirmable !== 'new') return;
+    const now = Date.now(), id = await Tracks.store(ride.bikeId, points.map((p, i) => ({ lat: p.lat, lon: p.lon, alt: 0, speed: 0, time: now + i })), [], 0, CONFIRMED, name.trim() || 'Potwierdzona trasa');
+    await Tracks.saveMeta({ ...Tracks.meta(id), slack }); if (ride.nav) loose = await looseRoads();
+    confirmed = { id, key: shapeKey(points) }; ride.saved = Tracks.records().filter(r => r.bikeId === ride.bikeId && r.id !== ride.recordingId);
+    ownKey = nearKey = ''; await updateNearby(); changed(); toast('Zapisano. Planer zna już tę drogę.');
+  },
   setDrawing(on) { if (ride.drawing === on) return; ride.drawing = on; if (on) { ride.follow = false; ride.fullscreen = false; } else if (ride.guided) { ride.follow = true; ride.centerRequest++; } changed(); },
   turnMap() { settings.northUp = !settings.northUp; toast(settings.northUp ? 'Północ u góry' : 'Kierunek jazdy u góry'); },
 
@@ -100,7 +112,7 @@ export const ride = {
     const time = RideClock.elapsed(), pauses = RideClock.pauses(), shaken = shakes.get(id, []);
     await writing; RideClock.clear(); shakes.clear(); cache.delete(id);
     Object.assign(ride, { recordingId: null, paused: false, trail: [], trailDistance: 0, recordingPois: [] }); sync();
-    await Tracks.finish(id, time); if (countMth) await countEngine(id, Date.now(), pauses, shaken); own.delete(id); await ride.refresh(); rideBase.sync(true); return id;
+    await Tracks.finish(id, time); if (countMth) await countEngine(id, Date.now(), pauses, shaken); own.delete(id); await learnFrom(id); await ride.refresh(); rideBase.sync(true); return id;
   },
   /** Ile km dróg zapamiętała nawigacja. */
   get memoryKm() { return Tracks.records().filter(r => r.status === MEMORY).reduce((n, r) => n + r.distanceKm, 0); },
@@ -130,7 +142,7 @@ export const ride = {
     const all = await ride.pointsOf(record.id), points = reverse ? [...all].reverse() : all, shape = new RouteGeometry(points);
     if (!shape.navigable) return toast('Ta trasa jest za krótka do nawigacji');
     ride.cancelPlan(); ride.stopNavigation(); await load(record); lastAlong = 0;
-    ride.nav = { record, reverse, points, navigator: new RouteNavigator(shape, fromStart) }; ride.navStatus = null;
+    loose = await looseRoads(); ride.nav = { record, reverse, points, navigator: new RouteNavigator(shape, fromStart) }; ride.navStatus = null;
     store.set({ navTrackId: record.id, navReverse: reverse, navFromStart: fromStart, navAlong: null }); begin();
   },
   /** Dołączenie jednym dotknięciem: najbliższy punkt i kierunek zgodny z jazdą. */
@@ -216,7 +228,7 @@ export const ride = {
   /** Po uruchomieniu aplikacji wraca do nagrania, które nie zostało zakończone. */
   async restore() {
     // Droga z nawigacji przerwanej zamknięciem aplikacji.
-    for (const r of Tracks.records()) if (r.status === LIVE) await closeMemory(r.id).catch(console.warn);
+    for (const r of Tracks.records()) if (r.status === LIVE) await learnFrom(r.id).then(() => closeMemory(r.id)).catch(console.warn);
     await rideBase.load().catch(console.warn);
     const id = ride.recordingId;
     if (id && !Tracks.meta(id)) { RideClock.clear(); ride.recordingId = null; } else if (id) {
@@ -243,16 +255,24 @@ async function compute(from, to, via) {
 /** Drogi, których nie ma na mapie: potwierdzone przez ekipę i przejechane przez użytkownika. */
 async function roadsFor(points, wanted) { return { legal: ride.legalRoutes, lanes: lanePaths(ride.lanes, ride.allowed, wanted), own: await knownRides(points, 30000) }; }
 /** Drogi z przejazdów: własnych oraz ze wspólnej bazy ekipy. */
-async function knownRides(around, reach) { return [...settings.ownRides ? await ownRides(around, reach) : [], ...rideBase.lines().filter(l => around.some(p => l.points.some(q => distanceMeters(p, q) <= reach)))]; }
-/** Przejechane trasy z okolicy. */
+async function knownRides(around, reach) { return [...await ownRides(around, reach), ...rideBase.lines().filter(l => around.some(p => l.points.some(q => distanceMeters(p, q) <= reach)))]; }
+/** Trasy z okolicy potwierdzone przez użytkownika i, o ile tego nie wyłączył, przejechane. */
 async function ownRides(around, reach) {
   const out = [];
-  for (const r of Tracks.records()) if (isRidden(r)) {
+  for (const r of Tracks.records()) if (r.status === CONFIRMED || settings.ownRides && isRidden(r)) {
     const o = Tracks.meta(r.id); if (o?.startLat != null && around.every(p => distanceMeters(p, { lat: o.startLat, lon: o.startLon }) > reach + (r.distanceKm || 0) * 1000)) continue;
     if (!own.has(r.id)) own.set(r.id, await riddenLines(r.id)); own.get(r.id).forEach((l, i) => out.push({ id: `${r.id}:${i}`, points: l }));
   }
   return out;
 }
+/** Prawdziwy przejazd poprawia potwierdzone trasy, które były tylko narysowane. */
+async function learnFrom(id) {
+  const ids = await correctConfirmed(await Tracks.points(id)).catch(e => { console.warn(e); return []; }); for (const x of ids) { own.delete(x); cache.delete(x); }
+  if (ids.length) toast('Potwierdzona trasa poprawiona według przejazdu'); return ids.length > 0;
+}
+async function looseRoads() { const out = []; for (const r of Tracks.records()) if (r.status === CONFIRMED && Tracks.meta(r.id).slack > 0) { const shape = geometry(await ride.pointsOf(r.id)); if (shape.navigable) out.push({ shape, slack: slackMeters(Tracks.meta(r.id).slack, shape.total) }); } return out; }
+/** Ile metrów wolno teraz odjechać od linii: tyle, na ile pozwala potwierdzona trasa, po której biegnie nawigacja. */
+function slackNow({ geometry: g, along }) { if (!loose.length) return 0; const p = g.at(along); return Math.max(0, ...loose.filter(l => (l.shape.match(p)?.distance ?? Infinity) <= 20).map(l => l.slack)); }
 async function drive(points, name, via) {
   const id = await Tracks.savePlanned(ride.bikeId, points, name); store.set({ planViaId: id, planVia: viaText(via) }); cache.clear();
   ride.saved = Tracks.records().filter(r => r.bikeId === ride.bikeId && r.id !== ride.recordingId); const r = ride.saved.find(r => r.id === id); if (r) await ride.startNavigation(r, false, false);
@@ -274,7 +294,7 @@ function rerouteIfLost(session, status, f) {
 }
 let ownKey = '';
 async function updateOwn(p) {
-  const any = settings.ownRides || rideBase.on, key = any ? `${settings.ownRides}:${rideBase.lines().length}:${Math.round(p.lat * 20)}:${Math.round(p.lon * 13)}` : 'off'; if (key === ownKey) return; ownKey = key;
+  const any = settings.ownRides || rideBase.on || Tracks.records().some(r => r.status === CONFIRMED), key = any ? `${settings.ownRides}:${rideBase.lines().length}:${Math.round(p.lat * 20)}:${Math.round(p.lon * 13)}` : 'off'; if (key === ownKey) return; ownKey = key;
   const lines = any ? (await knownRides([p], 15000)).map(o => o.points) : []; if (key === ownKey) { ride.ridden = lines; changed(); }
 }
 async function updateNearby() {
@@ -310,7 +330,7 @@ function remember(f) {
 /** Po chwili, bo przeliczenie trasy też na moment kończy prowadzenie. */
 function finishMemory() {
   if (!memoryPoint || closing) return;
-  closing = setTimeout(() => { closing = 0; if (wanted()) return; memoryPoint = null; writing = writing.then(async () => { const id = memory; memory = null; if (id) { await closeMemory(id); ownKey = ''; await updateNearby(); rideBase.sync(true); } }).catch(console.warn); }, 20000);
+  closing = setTimeout(() => { closing = 0; if (wanted()) return; memoryPoint = null; writing = writing.then(async () => { const id = memory; memory = null; if (id) { const learned = await learnFrom(id); await closeMemory(id); ownKey = ''; if (learned) await ride.refresh(); else await updateNearby(); rideBase.sync(true); } }).catch(console.warn); }, 20000);
 }
 function onFix(f) {
   const first = !ride.fix; ride.fix = f; record(f); remember(f);
@@ -322,7 +342,7 @@ function onFix(f) {
   if (r) { signal(r.event.type === 'finished' ? [0, 200, 120, 200, 120, 400] : r.event.type === 'rejected' ? ALARM : LONG, r.event.type !== 'rejected'); if (r.send && r.event.type === 'finished') ride.onResult(a, r.event.at, r.event.ms); }
   updateNearby(); changed();
   const session = ride.nav; if (!session) return;
-  const before = ride.navStatus?.phase, status = session.navigator.update(f.pos, f.accuracy, f.speed >= MOVING ? ride.heading : null); ride.navStatus = status;
+  const before = ride.navStatus?.phase, status = session.navigator.update(f.pos, f.accuracy, f.speed >= MOVING ? ride.heading : null, slackNow(session.navigator)); ride.navStatus = status;
   if (status.phase === NavPhase.ON_ROUTE) { if (!moving) ride.heading = session.navigator.geometry.bearingAt(status.along); lastAlong = status.along; store.set({ navAlong: status.along }); }
   if (session.record.status === 'planned') rerouteIfLost(session, status, f);
   if (before && before !== status.phase) signal(status.phase === NavPhase.OFF_ROUTE ? ALARM : LONG, status.phase !== NavPhase.OFF_ROUTE);

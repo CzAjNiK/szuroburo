@@ -100,14 +100,15 @@ export const NavPhase = { APPROACH: 'APPROACH', ON_ROUTE: 'ON_ROUTE', OFF_ROUTE:
 /** Prowadzi po śladzie: dojazd, jazda po trasie, zjazd z trasy, powrót i meta. */
 export class RouteNavigator {
   constructor(geometry, fromStart) { this.geometry = geometry; this.fromStart = fromStart; this.phase = NavPhase.APPROACH; this.along = 0; }
-  update(p, accuracy = 0, heading = null) {
-    const g = this.geometry, on = clamp(accuracy, 25, 40), off = on + 25;
+  /** slack to dozwolone odchylenie w metrach tam, gdzie trasa biegnie po odręcznie narysowanej drodze. */
+  update(p, accuracy = 0, heading = null, slack = 0) {
+    const g = this.geometry, on = clamp(accuracy, 25, 40), off = Math.max(on, slack) + 25;
     if (this.phase === NavPhase.APPROACH) {
       if (this.fromStart) { if (distanceMeters(p, g.at(0)) <= on) this.join(0); }
       else { const m = this.joinMatch(p, heading); if (m && m.distance <= on) this.join(m.along); }
     } else if (this.phase !== NavPhase.FINISHED) {
       const near = g.match(p, { from: Math.max(0, this.along - 80), to: Math.min(g.total, this.along + 300), hint: this.along });
-      if (near && near.distance <= on) this.join(near.along);
+      if (near && near.distance <= Math.max(on, slack)) this.join(near.along);
       else if (!near || near.distance > off) {
         // Skrót lub ominięcie odcinka: wznów w miejscu, w którym kierowca wrócił na ślad.
         const any = this.joinMatch(p, heading);
@@ -132,6 +133,47 @@ export class RouteNavigator {
     const before = this.geometry.match(p, { to: Math.max(0, this.geometry.total - 60), heading }); if (!before) return whole;
     return whole.distance + 20 < before.distance ? whole : before;
   }
+}
+/** Odchylenie w metrach z procentu długości trasy; zawsze co najmniej 30 i najwyżej 200 m. */
+export const slackMeters = (percent, length) => percent > 0 ? clamp(percent / 100 * length, 30, 200) : 0;
+/**
+ * Poprawia narysowaną linię według prawdziwego przejazdu: tam, gdzie jazda biegła wzdłuż niej nie dalej niż slack metrów,
+ * wstawia przebieg z GPS. Zwraca null, gdy nie ma czego poprawiać.
+ */
+export function followRide(line, ride, slack) {
+  const g = new RouteGeometry(line), swaps = []; if (!g.navigable || slack <= 0) return null;
+  for (const piece of riddenPieces(ride)) {
+    let run = [], last = null; const runs = [run];
+    for (const p of piece) {
+      let m = last && g.match(p, { from: Math.max(0, last.along - 150), to: Math.min(g.total, last.along + 150), hint: last.along }); if (!m || m.distance > slack) m = g.match(p);
+      if (!m || m.distance > slack) { last = null; if (run.length) runs.push(run = []); continue; }
+      if (last && Math.abs(m.along - last.along) > 200) runs.push(run = []);
+      run.push(last = { p, along: m.along, d: m.distance });
+    }
+    for (const r of runs.flatMap(oneWay)) {
+      // Zjazd w boczną drogę nie jest poprawką, więc końce wracają do miejsca, gdzie jazda była najbliżej linii.
+      let i = 0, j = r.length - 1; while (j > i + 1 && r[j].d > 15 && r[j - 1].d < r[j].d) j--; while (i < j - 1 && r[i].d > 15 && r[i + 1].d < r[i].d) i++;
+      const part = r.slice(i, j + 1), a = r[i].along, b = r[j].along, span = Math.abs(b - a), points = part.map(x => x.p), length = lineLength(points);
+      if (span >= 50 && length <= span * 1.6 && length >= span * .6 && part.some(x => x.d > 15)) swaps.push(a < b ? { a, b, points } : { a: b, b: a, points: points.reverse() });
+    }
+  }
+  if (!swaps.length) return null;
+  const out = []; let at = 0, i = 0; const along = [0]; for (let k = 1; k < line.length; k++) along.push(along[k - 1] + distanceMeters(line[k - 1], line[k]));
+  for (const s of swaps.sort((x, y) => x.a - y.a)) if (s.a >= at) {
+    for (; i < line.length && along[i] < s.a - 1; i++) out.push(line[i]);
+    if (s.a > 1) out.push(g.at(s.a)); out.push(...s.points); if (s.b < g.total - 1) out.push(g.at(s.b));
+    while (i < line.length && along[i] <= s.b + 1) i++; at = s.b;
+  }
+  return [...out, ...line.slice(i)];
+}
+/** Dzieli przejazd tam, gdzie kierowca zawrócił, i pomija końcówki, w których nie posuwał się wzdłuż linii. */
+function oneWay(run) {
+  const out = []; let start = 0, far = 0, dir = 0;
+  run.forEach((x, i) => {
+    if (!dir) { const d = x.along - run[start].along; if (Math.abs(d) > 60) { dir = Math.sign(d); far = i; } return; }
+    const d = (x.along - run[far].along) * dir; if (d >= 0) far = i; else if (d < -60) { out.push(run.slice(start, far + 1)); start = far; far = i; dir = -dir; }
+  });
+  if (dir) out.push(run.slice(start, far + 1)); return out;
 }
 export function shouldReverse(geometry, p, heading) {
   if (heading == null) return false;

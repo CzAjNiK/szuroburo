@@ -2,16 +2,27 @@
 import { prefs, Files, uuid } from './db.js';
 import { Tracks } from './tracks.js';
 import { changed } from './settings.js';
-import { lineLength, riddenPieces, freshRuns, shareable } from './geo.js';
+import { lineLength, riddenPieces, freshRuns, shareable, slackMeters, followRide } from './geo.js';
 import { simplify } from './router.js';
 import { configured, account, api, RIDES_CACHE } from './community.js';
 
 /** Status śladu zapamiętanego w nawigacji: jest drogą dla planera, ale nie ma go na liście tras. LIVE oznacza jeszcze niedomknięty. */
 export const MEMORY = 'memory', LIVE = 'memorizing';
-/** Ślady, które są drogami dla planera; import nie musi być własną jazdą, więc się nie liczy. */
+/** Status trasy narysowanej i potwierdzonej przez użytkownika. Jest drogą dla planera, ale nie trafia do wspólnej bazy, bo nikt jej jeszcze nie przejechał. */
+export const CONFIRMED = 'confirmed';
+/** Przejechane ślady, które są drogami dla planera; import nie musi być własną jazdą, więc się nie liczy. */
 export const isRidden = r => r.status === 'finished' || r.status === 'recovered' || r.status === MEMORY;
-export const riddenLines = async id => riddenPieces(await Tracks.points(id)).map(l => simplify(l, 4));
+/** Przebieg drogi dla planera. Narysowana trasa ma na prostych rzadkie punkty, więc nie wolno jej ciąć jak śladu z GPS. */
+export const riddenLines = async id => Tracks.meta(id)?.status === CONFIRMED ? [(await Tracks.points(id)).map(p => ({ lat: p.lat, lon: p.lon }))] : riddenPieces(await Tracks.points(id)).map(l => simplify(l, 4));
 
+/** Poprawia potwierdzone trasy według prawdziwego przejazdu; zwraca identyfikatory zmienionych. */
+export async function correctConfirmed(ride) {
+  const out = [];
+  for (const r of Tracks.records()) if (r.status === CONFIRMED && Tracks.meta(r.id).slack > 0) {
+    const line = (await riddenLines(r.id))[0], next = followRide(line, ride, slackMeters(Tracks.meta(r.id).slack, lineLength(line))); if (next) { await Tracks.replace(r.id, simplify(next, 4)); out.push(r.id); }
+  }
+  return out;
+}
 /** Zostawia z zapamiętanego śladu tylko nowe odcinki, żeby codzienna droga nie zapisywała się w kółko. */
 export async function closeMemory(id) {
   const points = await Tracks.points(id), ends = points.length ? [points[0], points[points.length - 1]].map(p => [p.lat, p.lon]) : [], known = [];

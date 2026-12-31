@@ -33,6 +33,11 @@ export const Tracks = {
     for (const r of found) { const p = await Tracks.points(r.id); await Tracks.finish(r.id, p.length < 2 ? 0 : Math.max(0, p[p.length - 1].time - p[0].time), 'recovered'); }
     return found;
   },
+  /** Podmienia przebieg trasy, zostawiając jej nazwę i rodzaj. */
+  async replace(id, line) {
+    const o = metas.get(id), now = Date.now(); if (!o) return; const points = line.map((p, i) => ({ lat: p.lat, lon: p.lon, alt: 0, speed: 0, time: now + i })), next = { ...o, startLat: line[0].lat, startLon: line[0].lon, distanceKm: lineLength(line) / 1000 };
+    await tx(['tracks', 'points'], 'readwrite', async (t, s) => { for (const k of await req(s.index('t').getAllKeys(id))) s.delete(k); s.add({ t: id, p: points.map(row) }); t.put(next); }, true); metas.set(id, next);
+  },
   async delete(id, force = false) {
     const o = metas.get(id); if (!o || o.status === 'recording' && !force) return false;
     await tx(['tracks', 'points', 'pois'], 'readwrite', async (t, ...rest) => { t.delete(id); for (const s of rest) for (const k of await req(s.index('t').getAllKeys(id))) s.delete(k); });

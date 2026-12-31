@@ -5,9 +5,9 @@ import { ask } from './tiles.js';
 import { rideBase, riddenLines, isRidden, closeMemory, correctConfirmed, MEMORY, LIVE, CONFIRMED } from './rides.js';
 import { simplify } from './router.js';
 import { changed, toast, settings, OFF, VIBRATION_LEVELS, distanceLabel, durationLabel } from './settings.js';
-import { distanceMeters, lineLength, RouteGeometry, RouteNavigator, NavPhase, shouldReverse, MAX_VIA, insertStop, addStroke, remainingVia, viaText, parseVia, everyMeters, LaneWatch, slackMeters, mergeStroke, farthest, cleanStroke, unhook, straighten } from './geo.js';
+import { distanceMeters, lineLength, RouteGeometry, RouteNavigator, NavPhase, shouldReverse, MAX_VIA, insertStop, addStroke, remainingVia, viaText, parseVia, everyMeters, LaneWatch, slackMeters, mergeStroke, farthest, cleanStroke, unhook, straighten, riddenPieces } from './geo.js';
 import { lanePaths, PLACE } from './community.js';
-import { Attempt } from './crew.js';
+import { Attempt, crew, READY } from './crew.js';
 import { engineRuns } from './garage.js';
 import { signal, onPosition, useGps, useCompass, askGps, askMotion, gps, motion, keepAwake, VibrationMeter } from './sensors.js';
 import { shareFile } from './ui.js';
@@ -116,6 +116,10 @@ export const ride = {
     Object.assign(ride, { recordingId: null, paused: false, trail: [], trailDistance: 0, recordingPois: [] }); sync();
     await Tracks.finish(id, time); if (countMth) await countEngine(id, Date.now(), pauses, shaken); own.delete(id); await learnFrom(id); await ride.refresh(); rideBase.sync(true); return id;
   },
+  /** Czy nowe jazdy trafiają do wspólnej bazy ekipy. */
+  get sharing() { return rideBase.on && rideBase.told && crew.state === READY; },
+  /** Ile metrów śladu biegnie możliwie bez prawa wjazdu; null, gdy nie da się tego sprawdzić. */
+  closedMeters(points) { const lines = riddenPieces(points).map(l => simplify(l, 4)); return lines.length ? ask('closed', { lines, lanes: lanePaths(ride.lanes, ride.allowed, null) }).catch(() => null) : Promise.resolve(0); },
   /** Ile km dróg zapamiętała nawigacja. */
   get memoryKm() { return Tracks.records().filter(r => r.status === MEMORY).reduce((n, r) => n + r.distanceKm, 0); },
   async forgetMemory() { for (const r of Tracks.records()) if (r.status === MEMORY) { await Tracks.delete(r.id); own.delete(r.id); } ownKey = ''; await updateNearby(); changed(); rideBase.sync(true); },
@@ -361,10 +365,12 @@ function remember(f) {
   if (f.accuracy > 30 || memoryPoint && (p.time <= memoryPoint.time || distanceMeters(p, memoryPoint) < 8)) return;
   memoryPoint = p; writing = writing.then(async () => { if (memory) await Tracks.append(memory, p); else { memory = await Tracks.create(0, p); await Tracks.saveMeta({ ...Tracks.meta(memory), status: LIVE }); } }).catch(console.warn);
 }
+/** Samo ostrzeżenie: przejazd i tak zostaje i trafia do bazy. */
+export const warnShared = m => { if (m > 0) toast(`Uwaga: ok. ${distanceLabel(m)} tej jazdy biegnie możliwie bez prawa wjazdu, a jej przebieg trafi do wspólnej bazy ekipy`, true); };
 /** Po chwili, bo przeliczenie trasy też na moment kończy prowadzenie. */
 function finishMemory() {
   if (!memoryPoint || closing) return;
-  closing = setTimeout(() => { closing = 0; if (wanted()) return; memoryPoint = null; writing = writing.then(async () => { const id = memory; memory = null; if (id) { const learned = await learnFrom(id); await closeMemory(id); ownKey = ''; if (learned) await ride.refresh(); else await updateNearby(); rideBase.sync(true); } }).catch(console.warn); }, 20000);
+  closing = setTimeout(() => { closing = 0; if (wanted()) return; memoryPoint = null; writing = writing.then(async () => { const id = memory; memory = null; if (id) { const learned = await learnFrom(id); const fresh = await closeMemory(id); if (ride.sharing && fresh.length) Promise.all(fresh.map(ride.closedMeters)).then(a => warnShared(a.reduce((x, y) => x + (y ?? 0), 0))); ownKey = ''; if (learned) await ride.refresh(); else await updateNearby(); rideBase.sync(true); } }).catch(console.warn); }, 20000);
 }
 function onFix(f) {
   const first = !ride.fix; ride.fix = f; record(f); remember(f);

@@ -1,9 +1,11 @@
 // Ekran „Rejestruj trasę”: mapa, nagrywanie i nawigacja. Odpowiedniki: RouteScreen.kt i RouteScreen2.kt
 import { html, useState, useEffect, useMemo, useBack, useAsync, Icon, Btn, IconBtn, MapButton, Field, Chip, Progress, Radio, Select, Switch, Dialog, Confirm, Sheet, PlaceBadge, EmptyState, Clock, pickFile, openLink } from './ui.js';
 import { RouteMap, DrawLayer, PointLayer, Compass, roadsUrl } from './map.js';
-import { ride, PIN_RADIUS } from './ride.js';
+import { ride, PIN_RADIUS, warnShared } from './ride.js';
+import { rideBase } from './rides.js';
+import { Tracks } from './tracks.js';
 import { gps, wake } from './sensors.js';
-import { crew, LOADING } from './crew.js';
+import { crew, LOADING, READY } from './crew.js';
 import { PLACE, configured } from './community.js';
 import { hiddenKinds, rideSpots, spotLayers, updateSpots } from './spots.js';
 import { settings, OFF, changed, toast, kmLabel, distanceLabel, distanceUnit, distanceValue, speedUnit, speedValue } from './settings.js';
@@ -138,10 +140,17 @@ function NavigationDialog({ record, onDismiss, onStart }) {
 }
 /** Nagranie trwa, dopóki użytkownik nie zapisze go lub nie odrzuci, więc przypadkowe „Stop” niczego nie psuje. */
 function FinishDialog({ onSaved, onDismiss }) {
-  const [name, setName] = useState(''), [discard, setDiscard] = useState(false), [keep, setKeep] = useState(true), [busy, setBusy] = useState(false);
-  const save = async () => { setBusy(true); const id = await ride.stopRecording(); onDismiss(); if (!id) return; if (name.trim()) await ride.rename(id, name); toast('Trasa zapisana'); onSaved(id); };
+  const [name, setName] = useState(''), [discard, setDiscard] = useState(false), [keep, setKeep] = useState(true), [busy, setBusy] = useState(false), sharing = ride.sharing, [closed, setClosed] = useState(undefined);
+  useEffect(() => { let live = true; if (sharing) Tracks.points(ride.recordingId).then(ride.closedMeters).catch(() => null).then(m => { if (live) setClosed(m); }); return () => { live = false; }; }, []);
+  const save = async () => { setBusy(true); const id = await ride.stopRecording(); onDismiss(); if (!id) return; if (sharing && closed === undefined) Tracks.points(id).then(ride.closedMeters).then(warnShared, () => { }); if (name.trim()) await ride.rename(id, name); toast('Trasa zapisana'); onSaved(id); };
   if (discard) return html`<${Dialog} key="d" title="Odrzucić nagranie?" onDismiss=${() => setDiscard(false)} actions=${html`<${Btn} kind="text" onClick=${() => setDiscard(false)}>Wróć<//><${Btn} kind="text" danger disabled=${busy} onClick=${async () => { setBusy(true); const id = await ride.stopRecording(keep); onDismiss(); if (id) ride.delete(id); }}>Odrzuć<//>`}><p>Ślad tego przejazdu zostanie trwale usunięty.</p>${settings.mthMode !== OFF && html`<${Switch} label="Zachowaj czas do mth" detail="Wyłącz, jeśli to nie była jazda motocyklem" on=${keep} onChange=${setKeep}/>`}<//>`;
-  return html`<${Dialog} key="s" title="Zakończyć przejazd?" onDismiss=${onDismiss} actions=${html`<${Btn} kind="text" onClick=${onDismiss}>Jadę dalej<//><${Btn} disabled=${busy} onClick=${save}>Zapisz<//>`}><b class="title accent">${kmLabel(ride.trailDistance / 1000)} • <${Elapsed}/></b><${Field} label="Nazwa trasy (opcjonalnie)" value=${name} onInput=${setName}/><div><${Btn} kind="text" danger icon="delete" onClick=${() => setDiscard(true)}>Odrzuć nagranie<//></div><//>`;
+  return html`<${Dialog} key="s" title="Zakończyć przejazd?" onDismiss=${onDismiss} actions=${html`<${Btn} kind="text" onClick=${onDismiss}>Jadę dalej<//><${Btn} disabled=${busy} onClick=${save}>Zapisz<//>`}><b class="title accent">${kmLabel(ride.trailDistance / 1000)} • <${Elapsed}/></b><${Field} label="Nazwa trasy (opcjonalnie)" value=${name} onInput=${setName}/>${sharing && html`<p class=${`small ${closed > 0 ? 'late' : 'muted'}`}>${closed > 0 ? `Uwaga: ok. ${distanceLabel(closed)} tego przejazdu biegnie możliwie bez prawa wjazdu (zakaz, las albo rezerwat). Po zapisaniu jego przebieg trafi do wspólnej bazy ekipy.` : `Po zapisaniu przebieg trafi do wspólnej bazy ekipy.${closed === undefined ? ' Sprawdzam, czy wolno tam wjeżdżać…' : closed === null ? ' Nie udało się sprawdzić, czy wolno tam wjeżdżać.' : ''}`}</p>`}<div><${Btn} kind="text" danger icon="delete" onClick=${() => setDiscard(true)}>Odrzuć nagranie<//></div><//>`;
+}
+/** Jednorazowa informacja, zanim cokolwiek trafi do wspólnej bazy. */
+function ShareNotice() {
+  const [later, setLater] = useState(false); if (later || !rideBase.on || rideBase.told || crew.state !== READY || ride.guided || ride.recordingId) return null;
+  return html`<${Dialog} title="Wspólna baza tras" onDismiss=${() => setLater(true)} actions=${html`<${Btn} kind="text" onClick=${() => rideBase.setOn(false)}>Wyłącz<//><${Btn} onClick=${() => rideBase.accept()}>Zostaw włączoną<//>`}>
+    <p>Planer korzysta z dróg przejechanych przez ekipę, a przebieg Twoich nowych jazd dokłada do bazy.</p><p class="small muted">Ekipa nie zobaczy nicku, dat ani 200 m wokół początku i końca jazdy. Jeśli w połowie jazdy mijasz dom, ten odcinek będzie widoczny. Wcześniejsze jazdy nie są wysyłane. Zmienisz to w Ustawieniach, w części „Mapa i jazda”.</p><//>`;
 }
 const POI_TYPES = ['Podjazd', 'Błoto', 'Brodzenie', 'Awaria / naprawa', 'Punkt widokowy', 'Tankowanie', 'Odpoczynek', 'Postój'].map(t => ({ id: t, label: t }));
 function PoiDialog({ onDismiss, onSave }) {
@@ -181,6 +190,7 @@ export function RouteScreen({ accent, mth, onGta, onPublish }) {
         ${ride.recordingId && html`<${RecordingStats} onRoutes=${() => setOpen('routes')}/>`}${!attempt && !planning && html`<${ActionRow} onStop=${() => setOpen('finish')} onPoi=${() => setOpen('poi')} onRoutes=${() => setOpen('routes')}/>`}
         ${!ride.recordingId && idle && html`<${Btn} kind="tonal" class="wide" icon="climb" onClick=${onGta}>GTA MODE • mapa ekipy<//>`}`}</section>`}</div></div>`}
     ${dark && ride.recordingId && html`<${DarkScreen} onDismiss=${() => setDark(false)}/>`}
+    ${!drawing && html`<${ShareNotice}/>`}
     ${open === 'routes' && html`<${RoutesSheet} onDismiss=${close} onShare=${r => { close(); onPublish(r, 'route'); }} onNavigate=${r => { close(); setPlan(r); }} onShow=${r => { close(); ride.show(r); }}/>`}
     ${plan && html`<${NavigationDialog} record=${plan} onDismiss=${() => setPlan(null)} onStart=${(rev, first, roads) => { setPlan(null); roads ? ride.navigateTo(plan, rev, first) : ride.startNavigation(plan, rev, first); }}/>`}
     ${spot && html`<${SpotSheet} spot=${spot} onDismiss=${() => setSpot(null)} onGuide=${() => { setSpot(null); ride.planTo(spot.pos, spot.name); }}/>`}${lane && html`<${LaneSheet} lane=${lane} legal=${ride.legalRoutes} onDismiss=${() => setLane(null)} onGuide=${() => { setLane(null); ride.planLane(lane); }}/>`}

@@ -1,6 +1,6 @@
 // Planer dla motocykla terenowego na danych OpenStreetMap i warstwa dróg na mapie.
 // Odpowiednik: terrain/TerrainRouter.kt oraz RoadStore.parse. Działa w wątku worker.js.
-import { pos, clamp, rad, everyMeters, samePos, pairs, RouteGeometry } from './geo.js';
+import { pos, clamp, rad, everyMeters, samePos, pairs, RouteGeometry, lineLength } from './geo.js';
 
 const M = 111194.93, CELL = 60, STEP = 20, GAP = 130, MAX_OFF_MAP = 1500, MAX_SHORTCUT = 350, FOREST_RATE = 2.5, CROSS_RATE = 2.5, ON_ROAD = 20, CONNECTED = 4000, LANE_RATE = .6, LANE_END = 80;
 /** W trybie „Legalnie” las i zakaz to ostateczność: planer nadłoży 40 lub 80 m, żeby ominąć jeden metr. */
@@ -274,6 +274,8 @@ export class TerrainRouter {
     const sum = k => legs.reduce((s, l) => s + l[k], 0);
     return summary({ points: dedupe(legs.flatMap(l => l.points)), lengthM: sum('lengthM'), terrainM: sum('terrainM'), offMapM: sum('offMapM'), builtUpM: sum('builtUpM'), crossesBarrier: legs.some(l => l.crossesBarrier), bannedM: sum('bannedM'), ownM: sum('ownM'), closed: legs.flatMap(l => l.closed) });
   }
+  /** Ile metrów śladu biegnie możliwie bez prawa wjazdu; krótkie kawałki to zwykle niedokładność GPS. */
+  closedAlong(line) { return this.drawn(line).closed.map(lineLength).filter(m => m >= 50).reduce((a, b) => a + b, 0); }
   /** Odcinek narysowany przez kierowcę: przebieg zostaje bez zmian, mapa służy tylko do opisu i ostrzeżeń. */
   drawn(stroke) {
     const path = everyMeters(stroke, 10).map(p => [this.x(p.lon), this.y(p.lat)]);

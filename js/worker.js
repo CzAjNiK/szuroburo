@@ -62,6 +62,8 @@ async function route({ from, to, via, legal, lanes, own }) {
 
 /** Kreska przyklejona do dróg. Bez danych o okolicy zostaje taka, jak narysowana. */
 async function snap({ around, stroke, reach, legal, lanes, own }) { return (await router([...around, ...stroke], legal, lanes, own)).snap(stroke, reach); }
+/** Metry przejazdu możliwie bez prawa wjazdu; własne ślady celowo pomijamy, bo same nie dają prawa wjazdu. */
+async function closed({ lines, lanes }) { const r = await router(lines.flat(), false, lanes, []); return lines.reduce((n, l) => n + r.closedAlong(l), 0); }
 
 // --- drogi i nazwy na mapie; główne drogi w dużych kwadratach, gęste drogi gruntowe w małych ---
 const UNPAVED = 'unpaved|compacted|gravel|fine_gravel|pebblestone|ground|dirt|earth|grass|sand|mud', MAX_AGE = 90 * 24 * 3600 * 1000;
@@ -88,7 +90,7 @@ async function roads({ dirt, row, column, cachedOnly }) {
 let line = Promise.resolve();
 onmessage = async ({ data: { id, type, args } }) => {
   try {
-    const run = type !== 'roads' ? (line = line.catch(() => { }).then(() => (type === 'snap' ? snap : route)(args))) : roads(args);
+    const run = type !== 'roads' ? (line = line.catch(() => { }).then(() => ({ snap, closed }[type] ?? route)(args))) : roads(args);
     postMessage({ id, result: await run });
   } catch (e) { postMessage({ id, error: e instanceof Problem ? e.message : 'Nie udało się policzyć trasy.' }); }
 };

@@ -23,12 +23,12 @@ export async function correctConfirmed(ride) {
   }
   return out;
 }
-/** Zostawia z zapamiętanego śladu tylko nowe odcinki, żeby codzienna droga nie zapisywała się w kółko. */
+/** Zostawia z zapamiętanego śladu tylko nowe odcinki, żeby codzienna droga nie zapisywała się w kółko. Zwraca te odcinki. */
 export async function closeMemory(id) {
   const points = await Tracks.points(id), ends = points.length ? [points[0], points[points.length - 1]].map(p => [p.lat, p.lon]) : [], known = [];
   for (const r of Tracks.records()) if (isRidden(r)) known.push(...await riddenLines(r.id));
-  for (const run of freshRuns(points, known)) { const key = await Tracks.store(0, run, [], 0, MEMORY, ''); await Tracks.saveMeta({ ...Tracks.meta(key), ends }); }
-  await Tracks.delete(id);
+  const out = []; for (const run of freshRuns(points, known)) { const key = await Tracks.store(0, run, [], 0, MEMORY, ''); await Tracks.saveMeta({ ...Tracks.meta(key), ends }); out.push(run); }
+  await Tracks.delete(id); return out;
 }
 
 // Poza ustawieniami z kopii zapasowej, żeby przywrócenie jej na innym telefonie nie włączyło udostępniania.
@@ -36,8 +36,13 @@ const box = prefs('community_rides');
 const saved = key => box.get('owner') === key ? box.get('sent', {}) : {};
 let lines = [], running = null, checked = 0;
 export const rideBase = {
-  get on() { return box.get('on', false); }, /** Ile odcinków jest w bazie. */ count: 0, busy: false, error: '',
-  async setOn(on) { box.set({ on }); await rideBase.load(); changed(); if (on) await rideBase.sync(true); },
+  /** Włączona, dopóki ktoś jej sam nie wyłączy. */
+  get on() { return box.get('on', true); },
+  /** Czy użytkownik wie o udostępnianiu; do tego czasu nic nie wysyłamy. */
+  get told() { return box.has('on') || box.has('since'); },
+  /** Zostawia bazę włączoną. Bez osobnej zgody trafiają do niej tylko jazdy zaczęte od tej chwili. */
+  accept() { box.set({ since: Date.now() }); changed(); return rideBase.sync(true); }, /** Ile odcinków jest w bazie. */ count: 0, busy: false, error: '',
+  async setOn(on) { box.set({ on, since: null }); await rideBase.load(); changed(); if (on) await rideBase.sync(true); },
   /** Drogi z bazy dla planera i mapy; bez tych, które wysłał ten telefon, bo są już w „Moich przejazdach”. */
   lines: () => rideBase.on ? lines : [],
   async load() { const o = (await Files.get(RIDES_CACHE))?.data; show(o?.user === account.stored()?.userId ? o : null); },
@@ -58,8 +63,8 @@ export const rideBase = {
 function show(o) { const mine = new Set(Object.values(box.get('sent', {})).flatMap(x => x.ids)); rideBase.count = o?.rows.length ?? 0; lines = (o?.rows ?? []).filter(r => !mine.has(r.id)).map(r => ({ id: 'baza:' + r.id, points: r.points })); }
 
 async function exchange() {
-  const user = account.stored()?.userId; if (!user) throw new Error('Zaloguj się w „Konto ekipy”, aby korzystać ze wspólnej bazy.');
-  const crew = await account.with(api.crew); if (!crew) throw new Error('Dołącz do ekipy, aby korzystać ze wspólnej bazy.');
+  const user = account.stored()?.userId; if (!user && !box.has('on')) return; if (!user) throw new Error('Zaloguj się w „Konto ekipy”, aby korzystać ze wspólnej bazy.');
+  const crew = await account.with(api.crew); if (!crew && !box.has('on')) return; if (!crew) throw new Error('Dołącz do ekipy, aby korzystać ze wspólnej bazy.');
   const owner = `${user}:${crew.id}`, sent = saved(owner), save = () => box.set({ owner, sent }), here = new Set(Tracks.records().map(r => r.id));
   // Przejazd usunięty z telefonu znika też z bazy.
   for (const [id, x] of Object.entries(sent)) if (!here.has(id)) { if (x.ids.length) await account.with(s => api.forgetRides(s, x.ids)); delete sent[id]; save(); }
@@ -67,7 +72,7 @@ async function exchange() {
   const old = (await Files.get(RIDES_CACHE))?.data, ids = new Set(await account.with(s => api.rideIds(s, crew.id))), rows = old?.owner === owner ? old.rows.filter(r => ids.delete(r.id)) : [], missing = [...ids];
   for (let i = 0; i < missing.length; i += 100) rows.push(...await account.with(s => api.rides(s, missing.slice(i, i + 100))));
   const keep = async () => { const o = { owner, user, rows }; await Files.put(RIDES_CACHE, o).catch(() => { }); show(o); }; await keep();
-  for (const r of Tracks.records()) if (isRidden(r) && !sent[r.id]?.done) {
+  if (rideBase.told) for (const r of Tracks.records()) if (isRidden(r) && r.started >= box.get('since', 0) && !sent[r.id]?.done) {
     const all = await Tracks.points(r.id), ends = Tracks.meta(r.id)?.ends?.map(([lat, lon]) => ({ lat, lon })) ?? (all.length ? [all[0], all[all.length - 1]] : []), x = sent[r.id] ??= { ids: [] };
     for (const points of shareable(all, ends, rows.map(o => o.points)).map(l => simplify(l, 4)).flatMap(cut)) {
       if (!rideBase.on) return;

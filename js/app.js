@@ -6,17 +6,18 @@ import { loadData, saveData, withMeterReadings, servicePlan, ridingLevel, levelF
 import { ride } from './ride.js';
 import { crew } from './crew.js';
 import { rideBase } from './rides.js';
-import { configured } from './community.js';
+import { configured, shareBike } from './community.js';
 import { openLink } from './ui.js';
 import { RouteScreen } from './route.js';
 import { GtaScreen, routeLabel } from './gta.js';
 import { ServicePlanScreen, ServiceHistory, ServiceDetail, ServiceEditor, ServiceHint, LevelDialog, NotesScreen, notesCount, dueLabel, stateColor } from './service.js';
+import { chat, ChatScreen } from './chat.js';
 import { SessionCard, MthSheet } from './mth.js';
 import { BikeHero, BikeEditor, Medallion, Onboarding } from './bikes.js';
 import { SettingsScreen, AboutScreen, AccountScreen, InstallHint, Welcome, needsInstall, IosTipsScreen, IosTipsHint, AndroidInfo, needsAndroidInfo, WhatsNew, applyScale, APP_NAME } from './screens.js';
 
-const HOME = 'Moje MOTO', PLAN = 'Najbliższy serwis', HISTORY = 'Historia serwisów', RIDE = 'Rejestruj trasę', GTA = 'GTA MODE', NOTES = 'Notatki', MANUAL = 'Wyszukaj service-manual', ACCOUNT = 'Konto ekipy', SETTINGS = 'Ustawienia', TIPS = 'Wskazówki iOS', ABOUT = 'O aplikacji';
-const MENU = [[HOME, 'moto'], [PLAN, 'schedule'], [HISTORY, 'history'], [RIDE, 'route'], [GTA, 'climb'], [NOTES, 'notes'], [MANUAL, 'search'], [ACCOUNT, 'person'], [SETTINGS, 'tune'], [TIPS, 'phone'], [ABOUT, 'info']];
+const HOME = 'Moje MOTO', PLAN = 'Najbliższy serwis', HISTORY = 'Historia serwisów', RIDE = 'Rejestruj trasę', GTA = 'GTA MODE', NOTES = 'Notatki', MANUAL = 'Wyszukaj service-manual', ACCOUNT = 'Konto ekipy', CHAT = 'Czat ekipy', SETTINGS = 'Ustawienia', TIPS = 'Wskazówki iOS', ABOUT = 'O aplikacji';
+const MENU = [[HOME, 'moto'], [PLAN, 'schedule'], [HISTORY, 'history'], [RIDE, 'route'], [GTA, 'climb'], [CHAT, 'chat'], [NOTES, 'notes'], [MANUAL, 'search'], [ACCOUNT, 'person'], [SETTINGS, 'tune'], [TIPS, 'phone'], [ABOUT, 'info']];
 const TABS = [['Moto', 'moto', HOME, [HOME]], ['Serwis', 'service', PLAN, [PLAN, HISTORY]], ['Trasa', 'route', RIDE, [RIDE, GTA]], ['Menu', 'menu', null, []]];
 
 /** Dane garażu; każda zmiana od razu trafia do pamięci telefonu. */
@@ -68,8 +69,11 @@ function App() {
   const plan = useMemo(() => planOf(bike), [bike, data.services, data.level, threshold(), Math.floor(now / 3600000)]), go = (p, mark = null) => { setPage(p); setHighlight(mark); setMenu(false); }, close = () => setOpen(null), riding = page === RIDE || page === GTA;
   useEffect(() => { const s = document.documentElement.style; for (const [k, v] of [['--accent', accent.primary], ['--accent2', accent.secondary], ['--container', accent.container], ['--onaccent', accent.onPrimary]]) s.setProperty(k, v); }, [accent]);
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 60000), f = () => { if (!document.hidden) { setNow(Date.now()); remind(); } }; document.addEventListener('visibilitychange', f); return () => { clearInterval(t); document.removeEventListener('visibilitychange', f); }; }, []);
-  useEffect(() => { ride.setActive(riding && !wizard); if (scroll.current) scroll.current.scrollTop = 0; }, [page, wizard]);
+  useEffect(() => { ride.setActive(riding && !wizard); if (scroll.current && page !== CHAT) scroll.current.scrollTop = 0; }, [page, wizard]);
   useEffect(() => { crew.bikeName = `${bike.brand} ${bike.name}`; ride.lanes = crew.lanes; ride.allowed = crew.allowed; });
+  useEffect(() => { if (data.onboarded) shareBike(bike); }, [data.onboarded, bike.brand, bike.name, bike.cc, bike.year, bike.engineCycle]);
+  // Poza jazdą sprawdzamy co minutę, czy są nowe wiadomości; sam czat robi to częściej.
+  useEffect(() => { if (riding || page === CHAT) return; const f = () => { if (!document.hidden) chat.sync(); }, t = setInterval(f, 60000); f(); document.addEventListener('visibilitychange', f); return () => { clearInterval(t); document.removeEventListener('visibilitychange', f); }; }, [riding, page === CHAT]);
   useBack(() => go(page === GTA ? RIDE : HOME), page !== HOME && !wizard);
   const finished = settings.mthMode === OFF ? [] : data.bikes.map(b => [b, finishedRides(data, b.id, now, settings.mthGap * 3600000, !!ride.recordingId)]).filter(([, r]) => ridesMth(r, settings.mthCorrection) > 0);
   useEffect(() => { if (settings.mthMode === AUTO) for (const [b, rides] of finished) { const add = ridesMth(rides, settings.mthCorrection); update(addMth(garage.data, b.id, add, 'SESSION', rides)); toast(`${b.name}: doliczono ${hours(add)} mth`, true); } });
@@ -87,11 +91,12 @@ function App() {
       : page === NOTES ? html`<${NotesScreen} notes=${data.notes} bikes=${data.bikes} activeId=${bike.id} draft=${draft} onDraft=${setDraft} onSave=${n => update({ ...data, notes: data.notes.some(x => x.id === n.id) ? data.notes.map(x => x.id === n.id ? n : x) : [...data.notes, { ...n, id: nextId(data.notes.map(x => x.id)) }] })} onDelete=${id => update({ ...garage.data, notes: garage.data.notes.filter(n => n.id !== id) })}/>`
       : page === MANUAL ? html`<${ManualScreen} key=${bike.id} bike=${bike}/>`
       : page === ACCOUNT ? html`<${AccountScreen} driver=${data.driver} level=${level} onProfile=${(nick, lv) => update({ ...withLevel(garage.data, lv), driver: nick })}/>`
+      : page === CHAT ? html`<${ChatScreen} onAccount=${() => go(ACCOUNT)}/>`
       : page === SETTINGS ? html`<${SettingsScreen} data=${data} recording=${!!ride.recordingId} onDriver=${driver => update({ ...garage.data, driver })} onLevel=${() => setOpen('level')} onAccount=${() => go(ACCOUNT)} onAbout=${() => go(ABOUT)} onRestored=${() => { sessionStorage.setItem('sb.toast', 'Kopia przywrócona'); location.reload(); }}/>`
       : page === TIPS ? html`<${IosTipsScreen}/>`
       : html`<${AboutScreen} driver=${data.driver} onRequest=${() => setOpen('request')} onWizard=${() => setWizard(true)}/>`}</div></main>`}
-    ${bar && html`<nav class="tabbar">${TABS.map(([label, icon, to, pages]) => html`<button type="button" key=${label} class=${pages.includes(page) ? 'on' : ''} aria-current=${pages.includes(page) ? 'page' : undefined} onClick=${() => to ? go(to) : setMenu(true)}><i><${Icon} name=${icon}/></i>${label}</button>`)}</nav>`}
-    ${menu && html`<${Sheet} onDismiss=${() => setMenu(false)} label="Menu">${MENU.filter(([p]) => p !== ACCOUNT || configured).map(([p, icon]) => html`<button type="button" class=${`menuitem ${p === page ? 'on' : ''}`} onClick=${() => go(p)}><${Icon} name=${icon}/>${p}</button>`)}<//>`}
+    ${bar && html`<nav class="tabbar">${TABS.map(([label, icon, to, pages]) => html`<button type="button" key=${label} class=${pages.includes(page) ? 'on' : ''} aria-current=${pages.includes(page) ? 'page' : undefined} onClick=${() => to ? go(to) : setMenu(true)}><i><${Icon} name=${icon}/>${!to && chat.unread > 0 && html`<em class="dot" role="img" aria-label="Nowe wiadomości na czacie"/>`}</i>${label}</button>`)}</nav>`}
+    ${menu && html`<${Sheet} onDismiss=${() => setMenu(false)} label="Menu">${MENU.filter(([p]) => p !== ACCOUNT && p !== CHAT || configured).map(([p, icon]) => html`<button type="button" class=${`menuitem ${p === page ? 'on' : ''}`} onClick=${() => go(p)}><${Icon} name=${icon}/>${p}${p === CHAT && chat.unread > 0 && html`<b class="count" aria-label=${`Nieprzeczytane: ${chat.unread}`}>${chat.unread > 99 ? '99+' : chat.unread}</b>`}</button>`)}<//>`}
     ${!ride.guided && !ride.recordingId && html`<${WhatsNew} known=${known}/>`}
     ${open === 'level' && html`<${LevelDialog} data=${data} onDismiss=${close} onSave=${v => { update(withLevel(data, v)); close(); }}/>`}${open === 'request' && html`<${FeatureRequest} bike=${bike} onDismiss=${close}/>`}${open === 'mth' && html`<${MthSheet} bike=${bike} data=${data} recording=${!!ride.recordingId} onChange=${update} onDismiss=${close}/>`}
     ${item && html`<${ServiceDetail} key=${selected} bike=${bike} item=${item} onDismiss=${() => setSelected(null)} onDone=${() => { setSelected(null); setEditor(item.task.category); }} onCorrect=${(last, every) => { saveBike(b => withInterval(withBaseline(b, selected, last), selected, every)); setSelected(null); }}/>`}

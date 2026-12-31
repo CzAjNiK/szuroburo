@@ -58,7 +58,13 @@ const iso = at => new Date(at).toISOString();
 
 /** Avatary znanych osób: id użytkownika → JPEG w base64. */
 export const faces = new Map();
-export function showFaces(list) { faces.clear(); for (const o of list || []) if (/^\/9j\/[\w+/]+=*$/.test(o.avatar || '')) faces.set(o.id, o.avatar); }
+/** Motocykle znanych osób: id użytkownika → {brand, name, cc, year, cycle}. */
+export const bikes = new Map();
+const BIKE = { brand: 30, name: 50, cc: 10, year: 10, cycle: 4 };
+const cleanBike = o => { const b = {}; for (const k in BIKE) b[k] = typeof o?.[k] === 'string' ? o[k].trim().slice(0, BIKE[k]) : ''; return b.brand || b.name ? b : null; };
+export const capacityLabel = cc => /^\d+$/.test(cc) ? `${cc} cm³` : cc;
+export const bikeLabel = b => b ? [`${b.brand} ${b.name}`.trim(), capacityLabel(b.cc), b.year, b.cycle].filter(Boolean).join(' • ') : '';
+export function showFaces(list) { faces.clear(); bikes.clear(); for (const o of list || []) { const b = cleanBike(o.bike); if (b) bikes.set(o.id, b); } for (const o of list || []) if (/^\/9j\/[\w+/]+=*$/.test(o.avatar || '')) faces.set(o.id, o.avatar); }
 /** Ile elementów mapy dodała każda osoba, według ostatnio pobranych danych. */
 export function addedCounts(o) { const n = {}; for (const x of [...o?.places || [], ...o?.routes || [], ...o?.roads || []]) if (x.author_id) n[x.author_id] = (n[x.author_id] || 0) + 1; return n; }
 
@@ -80,7 +86,11 @@ export const api = {
     return { id: own.group_id, name: own.groups?.name || '', members: members.map(m => ({ userId: m.user_id, nick: m.profiles?.nick?.trim() || 'Rider', level: m.profiles?.riding_level ?? 2, admin: m.role === 'admin' })) };
   },
   /** Avatary własny i ekipy; baza bez tej migracji ma dalej pokazywać mapę. */
-  async avatars(s) { try { return await rows(s, 'profiles?select=id,avatar&avatar=not.is.null'); } catch (e) { if (e.status === 400 || e.status === 404) return []; throw e; } },
+  async avatars(s) {
+    try { return await rows(s, 'profiles?select=id,avatar,bike'); } catch (e) { if (e.status !== 400 && e.status !== 404) throw e; }
+    try { return await rows(s, 'profiles?select=id,avatar&avatar=not.is.null'); } catch (e) { if (e.status === 400 || e.status === 404) return []; throw e; }
+  },
+  setBike: (s, bike) => request('PATCH', `rest/v1/profiles?id=eq.${s.userId}`, { bike }, s.accessToken),
   async setAvatar(s, avatar) {
     try { await request('PATCH', `rest/v1/profiles?id=eq.${s.userId}`, { avatar }, s.accessToken); }
     catch (e) { throw ['PGRST204', '42703', '42501'].includes(e.code) ? new CommunityError('Serwer ekipy nie obsługuje jeszcze avatarów. Admin musi uruchomić aktualizację bazy danych.', 'old_server', e.status) : e; }
@@ -93,6 +103,10 @@ export const api = {
   },
   createInvite: async (s, id) => { const o = await rpc(s, 'create_invite', { target_group: id }); return { code: o.code, expiresAt: o.expires_at }; },
   revokeInvites: (s, id) => rpc(s, 'revoke_invites', { target_group: id }),
+  /** Wiadomości czatu od najstarszej; [after] ogranicza je do nowszych niż podana. */
+  messages: async (s, crewId, after) => (await rows(s, `crew_messages?select=id,body,created_at,author_id,author:profiles!author_id(nick)&group_id=eq.${crewId}${after ? `&created_at=gt.${encodeURIComponent(after)}` : ''}&order=created_at.desc&limit=300`)).map(m => ({ id: m.id, body: m.body, at: m.created_at, author: m.author_id, nick: m.author?.nick?.trim() || 'Były członek ekipy' })).reverse(),
+  addMessage: (s, crewId, id, body) => request('POST', 'rest/v1/crew_messages', { id, group_id: crewId, body }, s.accessToken),
+  deleteMessage: (s, id) => request('DELETE', `rest/v1/crew_messages?id=eq.${id}`, null, s.accessToken),
   removeMember: (s, id, member) => rpc(s, 'remove_member', { target_group: id, member }),
   leaveCrew: (s, id) => rpc(s, 'leave_group', { target_group: id }),
   deleteAccount: s => rpc(s, 'delete_account', {}),
@@ -158,15 +172,23 @@ export const account = {
   open: s => store.set({ session: s }),
   /** Po wylogowaniu znika też zapamiętana mapa ekipy; niewysłane ślady i zdjęcia zostają. */
   async close() {
-    store.clear(); await Files.remove(CACHE); await Files.remove(RIDES_CACHE);
+    store.clear(); await Files.remove(CACHE); await Files.remove(RIDES_CACHE); await Files.remove(CHAT_CACHE);
     const keep = new Set(queue.pendingIds()); for (const k of await Files.keys(TRACK)) if (!keep.has(k.slice(TRACK.length))) await Files.remove(k);
     await queue.trimPhotos(new Set());
   },
   async with(action) { const s = await valid(null); try { return await action(s); } catch (e) { if (e.status !== 401) throw e; return action(await valid(s.accessToken)); } }
 };
 
+let ownBike = null;
+/** Aktywny motocykl z garażu trafia do profilu, gdy się zmieni. Bez zasięgu albo bez aktualizacji bazy spróbuje następnym razem. */
+export function shareBike(bike) { ownBike = cleanBike({ brand: bike.brand, name: bike.name, cc: String(bike.cc ?? ''), year: String(bike.year ?? ''), cycle: bike.engineCycle }); if (configured && account.stored()) account.with(sendBike).catch(() => { }); }
+export async function sendBike(s) {
+  const key = s.userId + JSON.stringify(ownBike); if (!ownBike || store.get('bike') === key) return;
+  try { await api.setBike(s, ownBike); store.set({ bike: key }); } catch (e) { if (e.status === 401) throw e; }
+}
+
 /** Poza kopią zapasową, bo to dane całej ekipy. */
-export const CACHE = 'crew:map', RIDES_CACHE = 'crew:rides';
+export const CACHE = 'crew:map', RIDES_CACHE = 'crew:rides', CHAT_CACHE = 'crew:chat';
 const TRACK = 'crew:track:', PHOTO = 'crew:photo:';
 export const trackKeyOf = key => TRACK + key;
 export const photoKeyOf = id => PHOTO + id;

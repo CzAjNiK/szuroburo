@@ -10,7 +10,7 @@ import { settings, distanceLabel, kmLabel, toast, changed } from './settings.js'
 import { ride } from './ride.js';
 import { rideBase } from './rides.js';
 import { PlaceSheet, SpotSheet, SpotDialog, SpotIcon, Face, LaneSheet, LaneEditor, GuideButtons, MapTools, starsLabel } from './places.js';
-import { ShareButton, SharePill, ShareSheet, PeopleSheet, crewMarks, useCrewPeople, share, AutoShare } from './share.js';
+import { ShareButton, SharePill, ShareSheet, PeopleSheet, crewMarks, useCrewPeople, share, AutoShare, OnlineFaces, onlineNow } from './share.js';
 import { TraceEditor, TrackEditor } from './trace.js';
 
 const two = n => String(n).padStart(2, '0');
@@ -90,7 +90,7 @@ export function GtaScreen({ accent, onBack, onRide, onAccount }) {
   if (crew.fixing) return html`<${TrackEditor} place=${crew.fixing} accent=${accent} onClose=${() => end('fixing')} onSaved=${() => end('fixing', 'Ślad poprawiony')}/>`;
 
   const ready = crew.state === READY, outside = crew.state === SIGNED || crew.state === NO_CREW, middle = () => map && map.geo(map.width / 2, (map.height - bottom) / 2), place = crew.places.find(p => p.id === openId), lane = crew.lanes.find(l => l.id === laneId);
-  const status = !ready ? 'Mapa ekipy' : (shown.length < crew.places.length ? `Widoczne ${shown.length} z ${crew.places.length}` : `Miejsca: ${crew.places.length}`) + (crew.waiting ? ` • do wysłania: ${crew.waiting}` : '') + (crew.error && crew.updatedAt ? ` • stan z ${stampText(crew.updatedAt).replace(/\.\d{4}/, '')}` : '');
+  const online = onlineNow().length + (share.on ? 1 : 0), status = !ready ? 'Mapa ekipy' : (shown.length < crew.places.length ? `Widoczne ${shown.length} z ${crew.places.length}` : `Miejsca: ${crew.places.length}`) + (crew.waiting ? ` • do wysłania: ${crew.waiting}` : '') + (crew.error && crew.updatedAt ? ` • stan z ${stampText(crew.updatedAt).replace(/\.\d{4}/, '')}` : '') + (online ? ` • online: ${online}` : '');
   const hint = crew.state === SIGNED ? 'Zaloguj się, aby zobaczyć miejsca ekipy.' : crew.state === NO_CREW ? 'Dołącz do ekipy albo ją załóż, aby zobaczyć wspólne miejsca.' : crew.offline ? 'Brak zasięgu. Możesz dodawać miejsca i jeździć, wszystko wyśle się później.' : crew.error || (ready && !crew.places.length ? 'Nie ma jeszcze miejsc. Dodaj pierwsze.' : 'Dotknij ikony, aby zobaczyć ranking. Przytrzymaj mapę, aby postawić pinezkę.');
   const track = place?.type === 'legal' ? spotLayers.mxtrack.map(s => [distanceMeters(s.pos, place.start), s]).filter(a => a[0] < 700).sort((a, b) => a[0] - b[0])[0]?.[1] : null;
   const openTrack = action => crew.fetchTrack(place, ride.bikeId, id => ride.openSaved(id, r => { setOpen(null); action(r); onRide(); }));
@@ -99,6 +99,7 @@ export function GtaScreen({ accent, onBack, onRide, onAccount }) {
     ${ride.fullscreen ? html`<div class="mapcorner"><${FullscreenButton}/></div><div class="sharecorner"><${SharePill}/></div>` : html`<div class="overlay">
       <section class="panel header row"><${IconBtn} icon="back" label="Wróć do trasy" onClick=${onBack}/><div class="grow clip"><b class="accent title">GTA MODE</b><small class="muted line">${status}</small></div>${crew.busy ? html`<span class="pad"><${Spinner}/></span>` : html`<${Btn} kind="text" onClick=${crew.open}>${crew.waiting ? 'Wyślij' : 'Odśwież'}<//>`}</section><div class="shareline"><${SharePill}/></div>
       <div class="maptools"><${FullscreenButton}/><${MapTools} map=${map}/><${MapButton} icon="center" label="Pokaż moją pozycję" active=${view.follow} onClick=${() => { if (!here) ride.center(); else setView(v => ({ ...v, follow: true, center: v.center + 1 })); }}/><${ShareButton} onClick=${() => setSheet('SHARE')}/></div>
+      <${OnlineFaces} onPerson=${p => { show([p.pos]); setNear([p.id]); }} onAll=${() => setSheet('SHARE')}/>
       <section class="panel" ref=${panel}>${preview && html`<div class="row"><b class="grow">${preview.title}</b><${Btn} kind="text" onClick=${() => setOpen(preview.placeId)}>Szczegóły<//><${IconBtn} icon="close" size=${20} label="Ukryj na mapie" onClick=${() => setPreview(null)}/></div>`}
         ${(!preview || crew.error) && html`<p class=${`small ${crew.error ? 'soon' : 'muted'}`}>${hint}</p>`}
         <div class="row three">${outside ? html`<${Btn} icon="person" onClick=${onAccount}>Konto ekipy<//>` : html`<${Btn} icon="add_location" disabled=${!ready} onClick=${() => { setAddPos(null); setSheet('ADD'); }}>Dodaj<//><${Btn} kind="outline" onClick=${() => setSheet('LIST')}>Lista<//>`}<${Btn} kind="outline" onClick=${() => setSheet('LEGEND')}>Legenda<//></div></section></div>`}

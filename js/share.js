@@ -5,7 +5,7 @@ import { configured, account, api, sharing, autoSharing, bikes, bikeLabel, SIGNE
 import { distanceMeters } from './geo.js';
 import { brandAccent } from './garage.js';
 import { ride } from './ride.js';
-import { crew, READY } from './crew.js';
+import { crew, READY, LOADING } from './crew.js';
 import { gps, askGps, isIos } from './sensors.js';
 import { Face, GuideButtons } from './places.js';
 
@@ -19,6 +19,20 @@ export function due(last, fix, now) {
 }
 export function ageText(ms) { const m = Math.floor(ms / 60000); return m < 1 ? 'teraz' : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`; }
 const seen = p => { const a = ageText(Date.now() - p.at); return a === 'teraz' ? 'przed chwilą' : a + ' temu'; };
+
+const ONLINE = 300000, RIDES = 180000, NEARBY = 30000;
+/** Chwila ostatniego ruchu osoby: co najmniej 25 m z prędkością od 1,5 m/s, bo na postoju GPS też trochę wędruje. */
+export function movedAt(prev, pos, at) {
+  if (!prev) return 0; const time = (at - prev.at) / 1000, way = distanceMeters(prev.pos, pos);
+  return time > 0 && way >= MOVED && way / time >= 1.5 ? at : prev.moved ?? 0;
+}
+/** Stan osoby: online, gdy pozycja jest świeża, a rides, gdy niedawno się przemieściła. near dotyczy odległości od here. */
+export function presence(p, here, now = Date.now()) {
+  const online = now - p.at < ONLINE, rides = online && p.moved > 0 && now - p.moved < RIDES, far = here ? distanceMeters(here, p.pos) : null, near = far != null && far <= NEARBY;
+  return { online, rides, near, far, text: [!online ? `Ostatnio ${ageText(now - p.at)} temu` : rides ? near ? 'Jeździ w okolicy' : 'Jeździ' : 'Online', far != null && `${distanceLabel(far)} stąd`].filter(Boolean).join(' • ') };
+}
+/** Osoby online: najpierw jeżdżące, potem najbliższe. */
+export const onlineNow = () => share.people.map(p => [p, presence(p, ride.fix?.pos)]).filter(a => a[1].online).sort((a, b) => b[1].rides - a[1].rides || (a[1].far ?? 0) - (b[1].far ?? 0));
 
 /** Co zrobić po wejściu w GTA MODE: 'ask' pokazuje ostrzeżenie, 'start' włącza, '' nic nie robi. */
 export const autoStep = (saved, user, now) => !user ? '' : saved?.user !== user ? 'ask' : saved.on && now >= (saved.pause ?? 0) ? 'start' : '';
@@ -75,7 +89,8 @@ async function fetchPeople() {
   const user = account.stored()?.userId; if (!user) { others = []; owner = ''; return; } asking = true; asked = Date.now();
   try {
     const list = await account.with(api.positions), now = Date.now(); if (account.stored()?.userId !== user) return;
-    owner = user; others = list.filter(p => p.user_id !== user).map(p => ({ id: p.user_id, nick: p.nick, pos: { lat: p.lat, lon: p.lon }, accuracy: p.accuracy, heading: p.heading ?? null, at: now - p.age_s * 1000, until: now + p.left_s * 1000 }));
+    const before = owner === user ? new Map(others.map(p => [p.id, p])) : new Map(); owner = user;
+    others = list.filter(p => p.user_id !== user).map(p => { const pos = { lat: p.lat, lon: p.lon }, at = now - p.age_s * 1000; return { id: p.user_id, nick: p.nick, pos, accuracy: p.accuracy, heading: p.heading ?? null, at, until: now + p.left_s * 1000, moved: movedAt(before.get(p.user_id), pos, at) }; });
   } catch (e) { if (e.status === 404) others = []; } finally { asking = false; changed(); }
 }
 function pulse() {
@@ -90,14 +105,14 @@ function pulse() {
     if (s.ride && !riding()) { endedAt ||= now; if (now - endedAt >= EVERY) { share.stop('Koniec jazdy. Ekipa już Cię nie widzi.'); return; } } else endedAt = 0;
     if (!flying && !erasing && now - tried >= (share.error ? EVERY : 0) && due(last, ride.fix, now)) flying = send(s, ride.fix, now).finally(() => { flying = null; });
   }
-  if (watchers > 0 && !asking && crew.state === READY && now - asked >= EVERY) fetchPeople();
+  if (watchers > 0 && !asking && (crew.state === READY || crew.state === LOADING) && now - asked >= EVERY) fetchPeople();
 }
 ride.needsGps = () => share.on;
 setInterval(pulse, 3000); addEventListener('online', () => { tried = 0; pulse(); });
 addEventListener('visibilitychange', () => { if (!document.hidden) { asked = 0; pulse(); } });
 
 /** Znaczniki dla mapy: motocykl w kolorze marki, podpis z nickiem i wiekiem pozycji. */
-export const crewMarks = list => list.map(p => { const age = Date.now() - p.at, b = bikes.get(p.id); return { color: b ? brandAccent(b.brand).primary : '#868E96', heading: p.heading, id: p.id, nick: p.nick, pos: p.pos, old: age > 600000, label: `${p.nick} • ${ageText(age)}` }; });
+export const crewMarks = list => list.map(p => { const age = Date.now() - p.at, b = bikes.get(p.id), s = presence(p); return { color: b ? brandAccent(b.brand).primary : '#868E96', heading: p.heading, id: p.id, nick: p.nick, pos: p.pos, old: age > 600000, online: s.online, label: `${p.nick} • ${s.rides ? 'jeździ' : s.online ? 'online' : ageText(age)}` }; });
 export function useCrewPeople() { useEffect(() => share.watch(), []); return share.people; }
 /** Stale widoczny znak, że ekipa widzi pozycję. */
 export function SharePill() { useApp(); return share.on && html`<div class="pill sharing" role="status"><i class=${`dot ${last && !share.error ? 'good' : 'soon'}`}/><span>${share.text}</span><button type="button" onClick=${() => share.end()}>Zakończ</button></div>`; }
@@ -111,7 +126,16 @@ export function AutoShare() {
   return ask && html`<${Dialog} title="Ekipa zobaczy, gdzie jesteś" onDismiss=${() => setAsk(false)} actions=${html`<${Btn} kind="text" onClick=${() => { setAsk(false); auto.set(false); }}>Nie udostępniaj<//><${Btn} onClick=${() => { setAsk(false); auto.set(true); if (!share.on) begin(); }}>Udostępniaj<//>`}><p>Po każdym wejściu w GTA MODE Twoja pozycja będzie widoczna na mapie dla całej ekipy przez 3 godziny, także pod domem. Serwer trzyma tylko ostatnie miejsce, bez przebytej drogi.</p><p>W każdej chwili przerwiesz to przyciskiem „Zakończ” na mapie, a na stałe wyłączysz pod ikoną osoby.</p>${isIos && html`<p class="small muted">iPhone wysyła pozycję tylko przy włączonym ekranie i otwartej aplikacji.</p>`}<//>`;
 }
 
-const PersonRow = ({ p, onClick }) => html`<button type="button" class="choice" onClick=${onClick}><${Face} id=${p.id} nick=${p.nick}/><span class="clip">${p.nick}<small>${seen(p)}${ride.fix ? ` • ${distanceLabel(distanceMeters(ride.fix.pos, p.pos))} stąd` : ''}</small></span></button>`;
+/** Stan osoby jednym wierszem; zielona kropka oznacza online. */
+export const Presence = ({ p }) => { const s = presence(p, ride.fix?.pos); return html`<span class=${s.online ? 'good' : 'muted'}>${s.online && html`<i class="dot inline"/>`}${s.text}</span>`; };
+const FACES = 4;
+/** Osoby online na dole mapy; dotknięcie otwiera kartę osoby, a licznik pełną listę. Pierwsza jest zawsze własna ikona, z szarą kropką, gdy ekipa Cię nie widzi. */
+export function OnlineFaces({ onPerson, onAll }) {
+  useApp(); const list = onlineNow(); if (crew.state !== READY) return null;
+  return html`<div class="online"><div><button type="button" class=${share.on ? '' : 'off'} aria-label=${share.on ? 'Ty: online, ekipa widzi Twoją pozycję' : 'Ty: ekipa Cię nie widzi'} onClick=${onAll}><${Face} id=${crew.userId} nick=${crew.nick} size=${42}/><i/></button>${list.slice(0, FACES).map(([p, s]) => html`<button type="button" class=${s.rides ? 'rides' : ''} key=${p.id} aria-label=${`${p.nick}: ${s.text}`} onClick=${() => onPerson(p)}><${Face} id=${p.id} nick=${p.nick} size=${42}/><i/></button>`)}${list.length > FACES && html`<button type="button" class="more" aria-label="Wszystkie osoby online" onClick=${onAll}>+${list.length - FACES}</button>`}</div></div>`;
+}
+
+const PersonRow = ({ p, onClick }) => html`<button type="button" class="choice" onClick=${onClick}><${Face} id=${p.id} nick=${p.nick}/><span class="clip">${p.nick}<small><${Presence} p=${p}/></small></span></button>`;
 /** Włączanie własnej pozycji i lista osób, które teraz widać. */
 export function ShareSheet({ onDismiss, onPerson }) {
   useApp(); const now = riding(), [hours, setHours] = useState(now ? 0 : 1), people = share.people;
@@ -129,6 +153,6 @@ export function PeopleSheet({ ids, onPick, onDismiss, onGuide }) {
   useEffect(() => { if (!p) onDismiss(); }, [!p]); if (!p) return null;
   if (list.length > 1) return html`<${Sheet} onDismiss=${onDismiss} label="Osoby obok siebie"><b class="big">Osoby obok siebie</b>${list.map(p => html`<${PersonRow} key=${p.id} p=${p} onClick=${() => onPick([p.id])}/>`)}<//>`;
   return html`<${Sheet} onDismiss=${onDismiss} label=${p.nick}><div class="row"><${Face} id=${p.id} nick=${p.nick} size=${56}/><div class="grow"><b class="big">${p.nick}</b>${b && html`<small class="accent">${bikeLabel(b)}</small>`}</div></div>
-    <p>Pozycja: ${seen(p)}${p.accuracy > 30 ? ` • ±${Math.round(p.accuracy)} m` : ''}${ride.fix ? ` • ${distanceLabel(distanceMeters(ride.fix.pos, p.pos))} stąd` : ''}</p>${Date.now() - p.at > 600000 && html`<p class="small soon">To ostatnie znane miejsce. Telefon tej osoby od dawna nie przysłał nowej pozycji.</p>`}
+    <p><${Presence} p=${p}/></p><p class="muted">Pozycja: ${seen(p)}${p.accuracy > 30 ? ` • ±${Math.round(p.accuracy)} m` : ''}</p>${Date.now() - p.at > 600000 && html`<p class="small soon">To ostatnie znane miejsce. Telefon tej osoby od dawna nie przysłał nowej pozycji.</p>`}
     ${!ride.guided && html`<${GuideButtons} onGuide=${() => onGuide(p)} at=${p.pos} name=${p.nick}/>`}<//>`;
 }

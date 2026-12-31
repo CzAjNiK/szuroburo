@@ -66,8 +66,8 @@ function faceArt(p, size, ready) {
   const data = faces.get(p.id); let image = data && portraits.get(data);
   if (data && !image) { image = new Image(); image.onload = ready; image.src = 'data:image/jpeg;base64,' + data; portraits.set(data, image); }
   const loaded = !!image?.naturalWidth;
-  return drawing(`face:${p.id}:${p.nick}:${p.old}:${loaded ? data.length + data.slice(-24) : ''}:${size}`, size, size, g => {
-    const r = size / 2; disc(g, r, r, r, p.old ? '#868E96' : '#fff'); g.beginPath(); g.arc(r, r, r - 3, 0, 7); g.clip(); g.fillStyle = tintOf(p.id, p.nick); g.fillRect(0, 0, size, size); if (p.old) g.globalAlpha = .55;
+  return drawing(`face:${p.id}:${p.nick}:${p.old}:${p.online}:${loaded ? data.length + data.slice(-24) : ''}:${size}`, size, size, g => {
+    const r = size / 2; disc(g, r, r, r, p.old ? '#868E96' : p.online ? '#52D69A' : '#fff'); g.beginPath(); g.arc(r, r, r - 3, 0, 7); g.clip(); g.fillStyle = tintOf(p.id, p.nick); g.fillRect(0, 0, size, size); if (p.old) g.globalAlpha = .55;
     if (loaded) g.drawImage(image, 3, 3, size - 6, size - 6); else { g.fillStyle = '#fff'; g.font = `700 ${size * .44}px -apple-system,system-ui,sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText([...p.nick.trim() || '?'][0].toUpperCase(), r, r + 1); }
   });
 }

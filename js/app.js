@@ -14,13 +14,14 @@ import { ServicePlanScreen, ServiceHistory, ServiceDetail, ServiceEditor, Servic
 import { chat, ChatScreen } from './chat.js';
 import { push } from './push.js';
 import { SharePill } from './share.js';
+import { TutorialScreen } from './tutorial.js';
 import { SessionCard, MthSheet } from './mth.js';
 import { BikeHero, BikeEditor, Medallion, Onboarding } from './bikes.js';
 import { SettingsScreen, AboutScreen, AccountScreen, InstallHint, Welcome, needsInstall, IosTipsScreen, IosTipsHint, AndroidInfo, needsAndroidInfo, WhatsNew, applyScale, APP_NAME } from './screens.js';
 
-const HOME = 'Moje MOTO', PLAN = 'Najbliższy serwis', HISTORY = 'Historia serwisów', RIDE = 'Rejestruj trasę', GTA = 'GTA MODE', NOTES = 'Notatki', MANUAL = 'Wyszukaj service-manual', ACCOUNT = 'Konto ekipy', CHAT = 'Czat ekipy', SETTINGS = 'Ustawienia', TIPS = 'Wskazówki iOS', ABOUT = 'O aplikacji';
+const HOME = 'Moje MOTO', PLAN = 'Najbliższy serwis', HISTORY = 'Historia serwisów', RIDE = 'Rejestruj trasę', GTA = 'GTA MODE', NOTES = 'Notatki', MANUAL = 'Wyszukaj service-manual', ACCOUNT = 'Konto ekipy', CHAT = 'Czat ekipy', SETTINGS = 'Ustawienia', TIPS = 'Wskazówki iOS', TUTORIAL = 'Samouczek', ABOUT = 'O aplikacji';
 /** Menu w grupach; trzeci element to krótsza nazwa na kafelku. */
-const MENU = [['Garaż', [[HOME, 'moto'], [PLAN, 'schedule'], [HISTORY, 'history'], [NOTES, 'notes'], [MANUAL, 'search', 'Instrukcje']]], ['Jazda i ekipa', [[RIDE, 'route'], [GTA, 'climb'], [CHAT, 'chat'], [ACCOUNT, 'person']]], ['Aplikacja', [[SETTINGS, 'tune'], [TIPS, 'phone'], [ABOUT, 'info']]]];
+const MENU = [['Garaż', [[HOME, 'moto'], [PLAN, 'schedule'], [HISTORY, 'history'], [NOTES, 'notes'], [MANUAL, 'search', 'Instrukcje']]], ['Jazda i ekipa', [[RIDE, 'route'], [GTA, 'climb'], [CHAT, 'chat'], [ACCOUNT, 'person']]], ['Aplikacja', [[SETTINGS, 'tune'], [TUTORIAL, 'flag'], [TIPS, 'phone'], [ABOUT, 'info']]]];
 /** Szybkie kafelki dolnego paska, przewijane w bok; „Menu” stoi obok nich na stałe i świeci na ekranach spoza paska. */
 const TABS = [['Moto', 'moto', HOME, [HOME]], ['Serwis', 'service', PLAN, [PLAN, HISTORY]], ['Trasa', 'route', RIDE, [RIDE]], ['GTA', 'climb', GTA, [GTA]], ['Czat', 'chat', CHAT, [CHAT]], ['Ekipa', 'person', ACCOUNT, [ACCOUNT]], ['Notatki', 'notes', NOTES, [NOTES]], ['Ustawienia', 'tune', SETTINGS, [SETTINGS]]].filter(t => configured || t[2] !== CHAT && t[2] !== ACCOUNT);
 function TabBar({ page, unread, onGo, onMenu }) {
@@ -106,6 +107,7 @@ function App() {
       : page === ACCOUNT ? html`<${AccountScreen} driver=${data.driver} level=${level} onProfile=${(nick, lv) => update({ ...withLevel(garage.data, lv), driver: nick })}/>`
       : page === CHAT ? html`<${ChatScreen} onAccount=${() => go(ACCOUNT)}/>`
       : page === SETTINGS ? html`<${SettingsScreen} data=${data} recording=${!!ride.recordingId} onDriver=${driver => update({ ...garage.data, driver })} onLevel=${() => setOpen('level')} onAccount=${() => go(ACCOUNT)} onAbout=${() => go(ABOUT)} onRestored=${() => { sessionStorage.setItem('sb.toast', 'Kopia przywrócona'); location.reload(); }}/>`
+      : page === TUTORIAL ? html`<${TutorialScreen} onGo=${go}/>`
       : page === TIPS ? html`<${IosTipsScreen}/>`
       : html`<${AboutScreen} driver=${data.driver} level=${level} onProfile=${(nick, lv) => update({ ...withLevel(garage.data, lv), driver: nick })} onRequest=${() => setOpen('request')} onWizard=${() => setWizard(true)}/>`}</div></main>`}
     ${bar && html`<${TabBar} page=${page} unread=${chat.unread} onGo=${go} onMenu=${() => setMenu(true)}/>`}

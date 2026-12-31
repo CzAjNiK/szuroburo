@@ -220,6 +220,23 @@ export function soften(line, width) {
 /** Kreska palca bez drgań i haczyków. */
 export const cleanStroke = (stroke, reach) => soften(soften(unhook(stroke, reach * .35, reach * 3), reach * .3), reach * .3);
 /** Miejsca ostrych skrętów, licząc drogę od początku linii. */
+/** Płynny ruch osób na mapie: ikona dojeżdża do nowej pozycji mniej więcej tak długo, jak trwała przerwa między odczytami. Odpowiednik: Glide.kt */
+export class Glides {
+  ways = new Map();
+  keep(ids) { for (const id of this.ways.keys()) if (!ids.includes(id)) this.ways.delete(id); }
+  at(id, pos, heading, now) {
+    let w = this.ways.get(id); if (!w) this.ways.set(id, w = { from: pos, to: pos, start: now, time: 0, turnFrom: heading, turn: heading });
+    if (w.to.lat !== pos.lat || w.to.lon !== pos.lon) {
+      const here = this.shown(w, now), far = distanceMeters(here.pos, pos), gap = now - w.start, jump = far > 1500;
+      Object.assign(w, { turnFrom: here.heading, turn: far >= 5 && !jump ? bearingTo(here.pos, pos) : heading ?? here.heading, from: jump ? pos : here.pos, to: pos, start: now, time: jump ? 0 : (gap > 25000 ? 5000 : Math.max(1000, gap)) * 1.1 });
+    }
+    return this.shown(w, now);
+  }
+  shown(w, now) {
+    const k = now - w.start >= w.time ? 1 : (now - w.start) / w.time, a = w.turnFrom, b = w.turn;
+    return { pos: { lat: w.from.lat + (w.to.lat - w.from.lat) * k, lon: w.from.lon + (w.to.lon - w.from.lon) * k }, heading: a == null || b == null ? b : (a + angleDifference(a, b) * Math.min(1, Math.max(0, (now - w.start) / 1000)) + 360) % 360, moving: k < 1 };
+  }
+}
 export function sharpTurns(g) { const out = []; let last = -99; for (let s = 10; s < g.total - 10; s += 5) if (Math.abs(angleDifference(bearingTo(g.at(s - 10), g.at(s)), bearingTo(g.at(s), g.at(s + 10)))) > 40) { if (s - last > 12) out.push(s); last = s; } return out; }
 /** Tam, gdzie linia przyklejona do dróg przeskakuje między nimi ostrymi zygzakami, a palec ich nie rysował, wraca przebieg kreski. */
 export function straighten(line, stroke, reach) {

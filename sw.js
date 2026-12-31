@@ -1,7 +1,7 @@
 // Praca bez zasięgu: cała aplikacja leży w pamięci telefonu. Mapy i dane ekipy zapisuje sama aplikacja (IndexedDB).
 // Po każdej zmianie plików podnieś VERSION, inaczej telefony zostaną przy starej wersji.
-const VERSION = 22, CACHE = `szuroburo-${VERSION}`;
-const js = 'app backup bikes chat community crew db garage geo gta icons map mth places push ride rides route router screens sensors service settings share spots tiles trace tracks ui visits worker';
+const VERSION = 23, CACHE = `szuroburo-${VERSION}`;
+const js = 'app backup bikes chat community crew db garage geo gta icons map mth places push ride rides route router screens sensors service settings share spots tiles trace tracks tutorial ui visits worker';
 const logos = 'beta fantic gasgas honda husqvarna kawasaki ktm rieju sherco suzuki tmracing yamaha';
 const FILES = ['./', 'style.css', 'config.js', 'manifest.webmanifest', 'vendor/preact.js', 'vendor/maplibre-gl.js', 'vendor/maplibre-gl.css', ...js.split(' ').map(n => `js/${n}.js`),
   ...'bg.jpg iconorlogo.jpg logo1.jpg awake.mp4 icon-180.png icon-192.png icon-512.png'.split(' ').map(n => `img/${n}`), ...logos.split(' ').map(n => `img/logo_${n}.webp`)];

@@ -85,6 +85,7 @@ export function SettingsScreen({ data, recording, onDriver, onLevel, onAccount, 
 
 /** [wersja, ...zmiany] od najnowszej; nowe dopisuj na początku, a wydanych nie zmieniaj, bo okno po aktualizacji pokazuje wpisy nad ostatnio widzianym. */
 const OLDER = 'Wcześniejsze wersje', NEWS = [
+  ['2.9', 'Samouczek w menu: opis wszystkich funkcji w rozwijanych rozdziałach, z przyciskiem do właściwego ekranu', 'Osoby z ekipy jadą po mapie na żywo: motocykl przesuwa się płynnie, a pozycja odświeża się co około 5 sekund zamiast co 20', 'Rodzic ma na mapie samochód, a Widz ikonę pieszego. Własną ikonę zmienisz pod ikoną osoby na mapie. Rodzic i Widz też mogą pokazać jeżdżącym, gdzie są, ale tylko gdy sami to włączą'],
   ['2.8', 'Rangi w ekipie: przy rejestracji i dołączaniu wybierasz Jeżdżący, Dziecko, Rodzic albo Widz. Rodzic i Widz oglądają mapę ekipy, ale niczego na niej nie zmieniają', 'Rodzic i Widz zobaczą Twoją pozycję tylko wtedy, gdy im na to zezwolisz. Prośby i zgody są w „Konto ekipy” i pod ikoną osoby na mapie', 'Admin zmienia rangi po dotknięciu osoby w „Konto ekipy”. Tam też włącza czat dziecku, a kod dla gości wpuszcza tylko Rodzica i Widza'],
   ['2.7', 'Strona otwarta na Androidzie daje osobom z ekipy link do pobrania aplikacji APK'],
   ['2.6', 'Kto jest online: kółka z avatarami i zieloną kropką na dole mapy. Dotknij osoby, aby zobaczyć, jak daleko jest i czy jeździ w okolicy', 'W „Konto ekipy” przy osobach widać, kto jest online, kto właśnie jeździ i jak daleko od Ciebie'],

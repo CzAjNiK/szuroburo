@@ -5,7 +5,7 @@ import { registerTiles, ask } from './tiles.js';
 import { settings, toast } from './settings.js';
 import { PLACE, laneState, OPEN, BLOCKED, poiType, poiLabel, faces, tintOf } from './community.js';
 import { spotKind } from './spots.js';
-import { RouteGeometry, distanceMeters, angleDifference, clamp, handles, bend } from './geo.js';
+import { RouteGeometry, distanceMeters, angleDifference, clamp, handles, bend, Glides } from './geo.js';
 
 /** Android liczy przybliżenie w pikselach ekranu i kaflach 256, MapLibre w punktach i kaflach 512. */
 const Z = 2.46, TILT = 48, TILT_ZOOM = .38, MAIN_ZOOM = 9 - Z, DIRT_ZOOM = 12.5 - Z;
@@ -90,9 +90,19 @@ const motoArt = (accent, height) => drawing(`moto:${accent}:${height}`, 48 * hei
   line(bars, dark, 3); line('M-20,-9L-15,-12', dark, 5); line('M20,-9L15,-12', dark, 5); fill(round(-5.5, -21.5, 5.5, -17, 2), '#fff');
   line('M-9,-9L-6.5,3', deep, 2); line('M9,-9L6.5,3', deep, 2); fill(round(-4.8, -1, 4.8, 28, 4.5), dark); disc(g, 0, -7, 2.6, dark);
 });
+/** Samochód widziany z góry; te same jednostki co motocykl. */
+const carArt = (accent, height) => drawing(`car:${accent}:${height}`, 48 * height / 100, height, g => {
+  g.scale(height / 100, height / 100); g.translate(24, 50); g.lineJoin = 'round';
+  const box = (x, y, x2, y2, r, c, w) => { const p = new Path2D(); p.roundRect ? p.roundRect(x, y, x2 - x, y2 - y, r) : p.rect(x, y, x2 - x, y2 - y); if (w) { g.strokeStyle = c; g.lineWidth = w; g.stroke(p); } else { g.fillStyle = c; g.fill(p); } }, glass = d => { g.fillStyle = '#17191C'; g.fill(new Path2D(d)); };
+  box(-18, -40, 18, 40, 11, '#fff', 6); box(-18, -40, 18, 40, 11, accent); box(-13, -14, 13, 24, 5, shade(accent, .72)); glass('M-14,-20L14,-20L11,-10L-11,-10Z'); glass('M-13,30L13,30L10.5,22L-10.5,22Z');
+  box(-15, -38, -8, -34, 2, '#fff'); box(8, -38, 15, -34, 2, '#fff');
+});
+/** Osoba bez pojazdu; zawsze pionowo. */
+const walkArt = (accent, size) => drawing(`walk:${accent}:${size}`, size, size, g => { disc(g, size / 2, size / 2, size / 2, '#fff'); disc(g, size / 2, size / 2, size / 2 - 2.5, accent); icon(g, 'person', size * .2, size * .2, size * .6, '#fff'); });
 const TOWN = { CITY: [19, 9], TOWN: [17, 9.5], VILLAGE: [14, 11.5], HAMLET: [12, 13.5] };
 
 class Controller {
+  glides = new Glides();
   constructor(box, canvas) {
     registerTiles(); this.canvas = canvas; this.props = {}; this.shown = null; this.goal = null; this.autoZoom = null; this.band = 0; this.fitted = null; this.fit = 0; this.center = -1; this.following = false; this.turned = 0; this.hits = [];
     this.roads = new Map(); this.asked = ''; this.town = new Map();
@@ -253,14 +263,16 @@ class Controller {
       disc(g, f.x, f.y, size * .55, '#fff'); disc(g, f.x, f.y, size * .48, f.members.every(p => p.type === type.id) ? type.color : '#212529');
       g.fillStyle = '#fff'; g.font = '700 16px -apple-system,system-ui,sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(f.members.length, f.x, f.y + 1);
     }
-    const people = [];
+    const people = [], now = Date.now(); let moving = false; this.glides.keep((c.people || []).map(p => p.id));
     for (const p of c.people || []) {
-      const q = at(p.pos); if (!inside(q, 80)) continue;
+      const s = this.glides.at(p.id, p.pos, p.heading, now), q = at(s.pos), walk = p.icon === 'person'; if (!inside(q, 80)) continue; if (s.moving) moving = true;
       // Motocykl stoi w miejscu osoby i pokazuje kierunek jazdy, a nad nim jest avatar albo litera.
-      g.save(); g.translate(q.x, q.y); if (p.heading != null) g.rotate((p.heading - m.getBearing()) * Math.PI / 180); if (p.old) g.globalAlpha = .55; put(motoArt(p.color, 56), 0, 0); g.restore();
+      g.save(); g.translate(q.x, q.y); if (s.heading != null && !walk) g.rotate((s.heading - m.getBearing()) * Math.PI / 180); if (p.old) g.globalAlpha = .55; put(walk ? walkArt(p.color, 34) : p.icon === 'car' ? carArt(p.color, 56) : motoArt(p.color, 56), 0, 0); g.restore();
       put(faceArt(p, 34, () => m.triggerRepaint()), q.x, q.y - 47); people.push({ x: q.x, y: q.y, id: p.id }, { x: q.x, y: q.y - 47, id: p.id });
       g.font = '700 13px -apple-system,system-ui,sans-serif'; g.textAlign = 'center'; g.textBaseline = 'top'; g.lineJoin = 'round'; g.lineWidth = 4; g.strokeStyle = '#17191C'; g.fillStyle = '#fff'; g.strokeText(p.label, q.x, q.y + 30); g.fillText(p.label, q.x, q.y + 30);
     }
+    // Do ruchu osób wystarczy odrysować same znaczniki, bez całej mapy.
+    clearTimeout(this.gliding); if (moving) this.gliding = setTimeout(() => { if (!this.dead && !document.hidden) this.paint(); }, 50);
     this.hits = { places: [...found, ...summits], signs, peaks, dots, people };
     if (c.pin) { const q = at(c.pin); put(pinArt(), q.x, q.y, .5, .96); }
     if (this.position) {
@@ -325,7 +337,7 @@ class Controller {
   /** Ustawia północ u góry po obróceniu mapy palcami. */
   north() { this.map.easeTo({ bearing: 0, pitch: 0, duration: 300 }); }
   zoomBy(d) { if (this.following && this.shown) this.around(this.map.getZoom() + d, 0); else this.map.easeTo({ zoom: this.map.getZoom() + d, duration: 200 }); }
-  destroy() { this.dead = true; cancelAnimationFrame(this.frame); this.map.remove(); }
+  destroy() { this.dead = true; clearTimeout(this.gliding); cancelAnimationFrame(this.frame); this.map.remove(); }
 }
 
 /**

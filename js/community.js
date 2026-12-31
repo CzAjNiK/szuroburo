@@ -75,6 +75,9 @@ export function addedCounts(o) { const n = {}; for (const x of [...o?.places || 
 /** Rangi w ekipie: [id, nazwa, opis]. Odpowiednik: Role.kt */
 export const ROLES = [['admin', 'Admin', 'Zmienia rangi, usuwa osoby i cudze miejsca, zaprasza i wydaje aplikację na Androida'], ['member', 'Jeżdżący', 'Widzi ekipę na mapie, dodaje miejsca i pisze na czacie'], ['child', 'Dziecko', 'Jeździ jak reszta ekipy, ale bez czatu, chyba że admin zezwoli'],
   ['parent', 'Rodzic', 'Obserwuje dziecko lub inną osobę, która się na to zgodzi. Tylko ogląda, bez czatu'], ['viewer', 'Widz', 'Ogląda GTA MODE: miejsca, wyniki i osoby, które się na to zgodzą. Bez czatu']];
+/** Ikony osób na mapie; bez własnego wyboru decyduje ranga. Odpowiednik: MapIcon w Glide.kt */
+export const MAP_ICONS = [['moto', 'Motocykl'], ['car', 'Samochód'], ['person', 'Pieszo']];
+export const usualIcon = role => role === 'parent' ? 'car' : role === 'viewer' ? 'person' : 'moto';
 export const roleLabel = id => ROLES.find(r => r[0] === id)?.[1] ?? 'Jeżdżący';
 export const isGuest = role => role === 'parent' || role === 'viewer';
 export const mayChat = m => !isGuest(m.role) && (m.role !== 'child' || m.chat);
@@ -110,6 +113,9 @@ export const api = {
     try { return await rows(s, 'profiles?select=id,avatar,bike'); } catch (e) { if (e.status !== 400 && e.status !== 404) throw e; }
     try { return await rows(s, 'profiles?select=id,avatar&avatar=not.is.null'); } catch (e) { if (e.status === 400 || e.status === 404) return []; throw e; }
   },
+  /** Własna ikona na mapie; null to ikona według rangi, a undefined oznacza bazę bez tej możliwości. */
+  async mapIcon(s) { try { return (await rows(s, `profiles?select=map_icon&id=eq.${s.userId}`))[0]?.map_icon ?? null; } catch (e) { if (e.status === 400) return undefined; throw e; } },
+  setMapIcon: (s, icon) => request('PATCH', `rest/v1/profiles?id=eq.${s.userId}`, { map_icon: icon }, s.accessToken),
   setBike: (s, bike) => request('PATCH', `rest/v1/profiles?id=eq.${s.userId}`, { bike }, s.accessToken),
   async setAvatar(s, avatar) {
     try { await request('PATCH', `rest/v1/profiles?id=eq.${s.userId}`, { avatar }, s.accessToken); }

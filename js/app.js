@@ -12,7 +12,7 @@ import { GtaScreen, routeLabel } from './gta.js';
 import { ServicePlanScreen, ServiceHistory, ServiceDetail, ServiceEditor, ServiceHint, LevelDialog, NotesScreen, notesCount, dueLabel, stateColor } from './service.js';
 import { SessionCard, MthSheet } from './mth.js';
 import { BikeHero, BikeEditor, Medallion, Onboarding } from './bikes.js';
-import { SettingsScreen, AboutScreen, AccountScreen, InstallHint, Welcome, needsInstall, IosTipsScreen, IosTipsHint, AndroidInfo, needsAndroidInfo, applyScale, APP_NAME } from './screens.js';
+import { SettingsScreen, AboutScreen, AccountScreen, InstallHint, Welcome, needsInstall, IosTipsScreen, IosTipsHint, AndroidInfo, needsAndroidInfo, WhatsNew, applyScale, APP_NAME } from './screens.js';
 
 const HOME = 'Moje MOTO', PLAN = 'Najbliższy serwis', HISTORY = 'Historia serwisów', RIDE = 'Rejestruj trasę', GTA = 'GTA MODE', NOTES = 'Notatki', MANUAL = 'Wyszukaj service-manual', ACCOUNT = 'Konto ekipy', SETTINGS = 'Ustawienia', TIPS = 'Wskazówki iOS', ABOUT = 'O aplikacji';
 const MENU = [[HOME, 'moto'], [PLAN, 'schedule'], [HISTORY, 'history'], [RIDE, 'route'], [GTA, 'climb'], [NOTES, 'notes'], [MANUAL, 'search'], [ACCOUNT, 'person'], [SETTINGS, 'tune'], [TIPS, 'phone'], [ABOUT, 'info']];
@@ -61,6 +61,7 @@ function Home({ data, bike, plan, finished, go, onService, onMth, onEdit, onAdd,
 }
 
 function App() {
+  const [known] = useState(garage.data.onboarded);
   useApp(); const { data } = garage, bike = activeBike(data), level = levelFrom(data.level), accent = useMemo(() => brandAccent(bike.brand), [bike.brand]);
   const [page, setPage] = useState(ride.recordingId ? RIDE : HOME), [highlight, setHighlight] = useState(null), [menu, setMenu] = useState(false), [wizard, setWizard] = useState(!data.onboarded), [welcome, setWelcome] = useState(() => needsInstall(data.onboarded)), [android, setAndroid] = useState(needsAndroidInfo), [draft, setDraft] = useState(null), [open, setOpen] = useState(null), [selected, setSelected] = useState(null), [editor, setEditor] = useState(null), [editing, setEditing] = useState(null), [removingBike, setRemovingBike] = useState(null), [removingEntry, setRemovingEntry] = useState(null), [now, setNow] = useState(Date.now()), scroll = useRef(null);
   const plan = useMemo(() => planOf(bike), [bike, data.services, data.level, threshold(), Math.floor(now / 3600000)]), go = (p, mark = null) => { setPage(p); setHighlight(mark); setMenu(false); }, close = () => setOpen(null), riding = page === RIDE || page === GTA;
@@ -90,6 +91,7 @@ function App() {
       : html`<${AboutScreen} driver=${data.driver} onRequest=${() => setOpen('request')} onWizard=${() => setWizard(true)}/>`}</div></main>`}
     ${bar && html`<nav class="tabbar">${TABS.map(([label, icon, to, pages]) => html`<button type="button" key=${label} class=${pages.includes(page) ? 'on' : ''} aria-current=${pages.includes(page) ? 'page' : undefined} onClick=${() => to ? go(to) : setMenu(true)}><i><${Icon} name=${icon}/></i>${label}</button>`)}</nav>`}
     ${menu && html`<${Sheet} onDismiss=${() => setMenu(false)} label="Menu">${MENU.filter(([p]) => p !== ACCOUNT || configured).map(([p, icon]) => html`<button type="button" class=${`menuitem ${p === page ? 'on' : ''}`} onClick=${() => go(p)}><${Icon} name=${icon}/>${p}</button>`)}<//>`}
+    ${!ride.guided && !ride.recordingId && html`<${WhatsNew} known=${known}/>`}
     ${open === 'level' && html`<${LevelDialog} data=${data} onDismiss=${close} onSave=${v => { update(withLevel(data, v)); close(); }}/>`}${open === 'request' && html`<${FeatureRequest} bike=${bike} onDismiss=${close}/>`}${open === 'mth' && html`<${MthSheet} bike=${bike} data=${data} recording=${!!ride.recordingId} onChange=${update} onDismiss=${close}/>`}
     ${item && html`<${ServiceDetail} key=${selected} bike=${bike} item=${item} onDismiss=${() => setSelected(null)} onDone=${() => { setSelected(null); setEditor(item.task.category); }} onCorrect=${(last, every) => { saveBike(b => withInterval(withBaseline(b, selected, last), selected, every)); setSelected(null); }}/>`}
     ${editor && html`<${ServiceEditor} bike=${bike} initial=${editor} id=${nextId(data.services.map(s => s.id))} onDismiss=${() => setEditor(null)} onSave=${(s, updated) => { update({ ...data, services: [...data.services, s], bikes: data.bikes.map(b => b.id === bike.id ? afterService(updated, s, data.services) : b) }); setEditor(null); }}/>`}

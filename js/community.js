@@ -58,6 +58,9 @@ const iso = at => new Date(at).toISOString();
 
 /** Avatary znanych osób: id użytkownika → JPEG w base64. */
 export const faces = new Map();
+const TINTS = ['#C2410C', '#0E8FA8', '#7C3AED', '#15803D', '#BE185D', '#1D4ED8', '#A16207', '#475569'];
+/** Stały kolor osoby bez avatara. */
+export const tintOf = (id, nick) => TINTS[[...id || nick].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7) % TINTS.length];
 /** Motocykle znanych osób: id użytkownika → {brand, name, cc, year, cycle}. */
 export const bikes = new Map();
 const BIKE = { brand: 30, name: 50, cc: 10, year: 10, cycle: 4 };
@@ -108,6 +111,10 @@ export const api = {
   addMessage: (s, crewId, id, body) => request('POST', 'rest/v1/crew_messages', { id, group_id: crewId, body }, s.accessToken),
   deleteMessage: (s, id) => request('DELETE', `rest/v1/crew_messages?id=eq.${id}`, null, s.accessToken),
   removeMember: (s, id, member) => rpc(s, 'remove_member', { target_group: id, member }),
+  /** Ostatnia pozycja na mapie ekipy; age i left to sekundy: ile minęło od pomiaru i ile jeszcze ma być widoczna. */
+  sharePosition: (s, fix, heading, age, left) => rpc(s, 'share_position', { p_lat: fix.pos.lat, p_lon: fix.pos.lon, p_accuracy: Math.min(100000, Math.max(0, fix.accuracy || 0)), p_heading: heading, p_age: age, p_left: left }),
+  stopSharing: s => rpc(s, 'stop_sharing', {}),
+  positions: async s => { const a = await rpc(s, 'crew_positions_now', {}); return Array.isArray(a) ? a : []; },
   leaveCrew: (s, id) => rpc(s, 'leave_group', { target_group: id }),
   deleteAccount: s => rpc(s, 'delete_account', {}),
   /** Surowe dane mapy; w tej samej postaci trafiają do pamięci offline. */
@@ -167,6 +174,8 @@ async function valid(rejected) {
     catch (e) { if ([400, 401, 403].includes(e.status)) { await account.close(); throw expired(); } throw e; } finally { refreshing = null; }
   })();
 }
+/** Stan udostępniania pozycji; znika przy wylogowaniu i nie trafia do kopii zapasowej. */
+export const sharing = { get: () => store.get('sharing') ?? null, set: v => store.set({ sharing: v }) };
 export const account = {
   stored: () => store.get('session'),
   open: s => store.set({ session: s }),

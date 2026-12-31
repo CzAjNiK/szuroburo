@@ -2,7 +2,7 @@
 import { html, useState, useEffect, useMemo, useApp, useBack, useAsync, Icon, Btn, IconBtn, MapButton, Field, Progress, Switch, Dialog, Confirm, Sheet, PlaceBadge, Stars, Portal, pickFile, openLink, COLORS } from './ui.js';
 import { RouteMap, DrawLayer, Compass, roadsUrl } from './map.js';
 import { crew, READY, SIGNED, NO_CREW, LIMITS } from './crew.js';
-import { faces, PLACE, PLACE_TYPES, laneState, NEW, OPEN, BLOCKED, starsOf, completedBy, genitive } from './community.js';
+import { tintOf, faces, PLACE, PLACE_TYPES, laneState, NEW, OPEN, BLOCKED, starsOf, completedBy, genitive } from './community.js';
 import { distanceMeters, lineLength, extendLane } from './geo.js';
 import { distanceLabel, lapLabel, changed } from './settings.js';
 import { spotKind } from './spots.js';
@@ -97,10 +97,9 @@ export function LaneEditor({ center, accent, onClose, onSaved }) {
       ${problem && html`<p class="late">${problem}</p>`}${!drawing && html`<${Field} label="Nazwa" value=${name} onInput=${setName} max=${60}/><${Switch} label="Droga już przejechana" detail="Od razu będzie oznaczona jako przejezdna" on=${ridden} onChange=${setRidden}/>
       <div class="row two"><${Btn} kind="outline" onClick=${onClose}>Anuluj<//><${Btn} disabled=${crew.state !== READY || !name.trim() || length < 20 || length > 20000} onClick=${() => { crew.addLane(name, line, length, ridden); onSaved(); }}>Udostępnij<//></div>`}</section></div>`;
 }
-const TINTS = ['#C2410C', '#0E8FA8', '#7C3AED', '#15803D', '#BE185D', '#1D4ED8', '#A16207', '#475569'];
 /** Avatar osoby, a gdy go nie ma, jej inicjał na stałym kolorze. */
 export function Face({ id, nick, size = 40 }) {
-  const image = faces.get(id), text = nick?.trim() || '?', tint = TINTS[[...id || text].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7) % TINTS.length];
+  const image = faces.get(id), text = nick?.trim() || '?', tint = tintOf(id, text);
   return html`<span class="face" aria-hidden="true" style=${{ width: size + 'px', height: size + 'px', fontSize: size * .44 + 'px', background: tint }}>${image ? html`<img src=${'data:image/jpeg;base64,' + image} alt=""/>` : [...text][0].toUpperCase()}</span>`;
 }
 const Author = ({ of }) => of.author && html`<div class="row"><${Face} id=${of.authorId} nick=${of.author} size=${32}/><small class="muted">Dodane przez: ${of.author}${of.authorId === crew.userId && ' (Ty)'}</small></div>`;

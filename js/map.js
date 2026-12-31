@@ -3,7 +3,7 @@ import { html, useEffect, useRef, useState, useMemo, MapButton, Icon } from './u
 import { ICONS } from './icons.js';
 import { registerTiles, ask } from './tiles.js';
 import { settings, toast } from './settings.js';
-import { PLACE, laneState, OPEN, BLOCKED, poiType } from './community.js';
+import { PLACE, laneState, OPEN, BLOCKED, poiType, faces, tintOf } from './community.js';
 import { spotKind } from './spots.js';
 import { RouteGeometry, distanceMeters, angleDifference, clamp, handles, bend } from './geo.js';
 
@@ -57,6 +57,17 @@ const dotArt = (color, size) => drawing(`dot:${color}:${size}`, size + 2, size +
 /** Trasa potwierdzona do nawigowania. */
 const APPROVED = '#22C55E', APPROVED_EDGE = '#E03131';
 const pinArt = () => drawing('pin', 46, 46, g => { icon(g, 'pin', 0, 0, 46, '#fff'); icon(g, 'pin', 3.3, 3.3, 39.4, '#E03131'); });
+/** Osoba z ekipy: avatar albo inicjał w białej obwódce; dawno niewidziana jest wyszarzona. */
+const portraits = new Map();
+function faceArt(p, size, ready) {
+  const data = faces.get(p.id); let image = data && portraits.get(data);
+  if (data && !image) { image = new Image(); image.onload = ready; image.src = 'data:image/jpeg;base64,' + data; portraits.set(data, image); }
+  const loaded = !!image?.naturalWidth;
+  return drawing(`face:${p.id}:${p.nick}:${p.old}:${loaded ? data.length + data.slice(-24) : ''}:${size}`, size, size, g => {
+    const r = size / 2; disc(g, r, r, r, p.old ? '#868E96' : '#fff'); g.beginPath(); g.arc(r, r, r - 3, 0, 7); g.clip(); g.fillStyle = tintOf(p.id, p.nick); g.fillRect(0, 0, size, size); if (p.old) g.globalAlpha = .55;
+    if (loaded) g.drawImage(image, 3, 3, size - 6, size - 6); else { g.fillStyle = '#fff'; g.font = `700 ${size * .44}px -apple-system,system-ui,sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText([...p.nick.trim() || '?'][0].toUpperCase(), r, r + 1); }
+  });
+}
 const arrowArt = (accent, directional) => drawing(`arrow:${accent}:${directional}`, 38, 38, g => {
   g.fillStyle = accent; g.strokeStyle = '#fff'; g.lineWidth = 3; g.lineJoin = 'round'; g.beginPath();
   if (directional) { [[.5, .08], [.86, .88], [.5, .7], [.14, .88]].forEach(([x, y]) => g.lineTo(x * 38, y * 38)); g.closePath(); } else g.arc(19, 19, 38 * .28, 0, 7);
@@ -197,7 +208,15 @@ class Controller {
       disc(g, f.x, f.y, size * .55, '#fff'); disc(g, f.x, f.y, size * .48, f.members.every(p => p.type === type.id) ? type.color : '#212529');
       g.fillStyle = '#fff'; g.font = '700 16px -apple-system,system-ui,sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(f.members.length, f.x, f.y + 1);
     }
-    this.hits = { places: [...found, ...summits], signs, dots };
+    const people = [];
+    for (const p of c.people || []) {
+      const q = at(p.pos); if (!inside(q, 80)) continue;
+      // Motocykl stoi w miejscu osoby i pokazuje kierunek jazdy, a nad nim jest avatar albo litera.
+      g.save(); g.translate(q.x, q.y); if (p.heading != null) g.rotate((p.heading - m.getBearing()) * Math.PI / 180); if (p.old) g.globalAlpha = .55; put(motoArt(p.color, 56), 0, 0); g.restore();
+      put(faceArt(p, 34, () => m.triggerRepaint()), q.x, q.y - 47); people.push({ x: q.x, y: q.y, id: p.id }, { x: q.x, y: q.y - 47, id: p.id });
+      g.font = '700 13px -apple-system,system-ui,sans-serif'; g.textAlign = 'center'; g.textBaseline = 'top'; g.lineJoin = 'round'; g.lineWidth = 4; g.strokeStyle = '#17191C'; g.fillStyle = '#fff'; g.strokeText(p.label, q.x, q.y + 30); g.fillText(p.label, q.x, q.y + 30);
+    }
+    this.hits = { places: [...found, ...summits], signs, dots, people };
     if (c.pin) { const q = at(c.pin); put(pinArt(), q.x, q.y, .5, .96); }
     if (this.position) {
       const p = this.following && this.shown ? this.shown : this.position, q = at(p), heading = this.following && this.shown ? this.shown.heading : c.heading;
@@ -207,6 +226,7 @@ class Controller {
   }
   tap(q) {
     const p = this.props, reach = 28, best = list => (list || []).map(h => [Math.hypot(h.x - q.x, h.y - q.y), h]).filter(a => a[0] <= reach).sort((a, b) => a[0] - b[0])[0]?.[1], c = p.content || {};
+    if (p.onPeople && best(this.hits.people)) return p.onPeople(this.hits.people.filter(h => Math.hypot(h.x - q.x, h.y - q.y) <= reach).map(h => h.id).filter((id, i, all) => all.indexOf(id) === i));
     const place = best(this.hits.places); if (place && p.onPlaces) return p.onPlaces([...place.members]);
     const sign = best(this.hits.signs); if (sign && p.onSpot) return p.onSpot(sign.spot);
     const dot = best(this.hits.dots); if (dot) return toast(dot.text, true);
@@ -257,7 +277,7 @@ class Controller {
 }
 
 /**
- * content: {route, trail, nearby, pois, position, heading, approach, navigating, nearbyAccent, approved, quiet, routeApproved, bold, pin, via, places, spots, lanes, allowed, ridden, closed, focus}
+ * content: {people, route, trail, nearby, pois, position, heading, approach, navigating, nearbyAccent, approved, quiet, routeApproved, bold, pin, via, places, spots, lanes, allowed, ridden, closed, focus}
  * speed (m/s) włącza samoczynne przybliżenie, tilt pochyla mapę w nawigacji, extras dodaje nazwy i drogi według ustawień,
  * north trzyma północ u góry także w czasie jazdy.
  */

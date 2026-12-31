@@ -12,6 +12,7 @@ import { RouteScreen } from './route.js';
 import { GtaScreen, routeLabel } from './gta.js';
 import { ServicePlanScreen, ServiceHistory, ServiceDetail, ServiceEditor, ServiceHint, LevelDialog, NotesScreen, notesCount, dueLabel, stateColor } from './service.js';
 import { chat, ChatScreen } from './chat.js';
+import { SharePill } from './share.js';
 import { SessionCard, MthSheet } from './mth.js';
 import { BikeHero, BikeEditor, Medallion, Onboarding } from './bikes.js';
 import { SettingsScreen, AboutScreen, AccountScreen, InstallHint, Welcome, needsInstall, IosTipsScreen, IosTipsHint, AndroidInfo, needsAndroidInfo, WhatsNew, applyScale, APP_NAME } from './screens.js';
@@ -82,7 +83,7 @@ function App() {
   if (welcome) return html`<div class="backdrop"/><main class="scroll"><${Welcome} onStay=${() => setWelcome(false)}/></main><${Toasts}/>`;
   if (wizard) return html`<div class="backdrop"/><main class="scroll"><${Onboarding} data=${data} id=${data.onboarded ? nextBikeId(data) : data.activeId} base=${newBike(0)} onSkip=${() => { update({ ...data, onboarded: true }); setWizard(false); }} onSave=${d => { update(d); setWizard(false); go(HOME); }}/></main><${Toasts}/>`;
   const bar = !riding || !ride.fullscreen && (page !== RIDE || !ride.guided);
-  return html`<div class="backdrop"/>${!riding && html`<header class="topbar"><b>${bike.brand} ${bike.name}</b><${IconBtn} icon="info" label="O aplikacji" onClick=${() => go(ABOUT)}/></header>`}
+  return html`<div class="backdrop"/>${!riding && html`<header class="topbar"><b>${bike.brand} ${bike.name}</b><${IconBtn} icon="info" label="O aplikacji" onClick=${() => go(ABOUT)}/></header><div class="shareline top"><${SharePill}/></div>`}
     ${riding ? html`<main class="ridepage">${page === RIDE ? html`<${RouteScreen} accent=${accent.primary} mth=${bike.hours} onGta=${() => go(GTA)} onPublish=${(record, type) => { crew.editing = { record, type }; go(GTA); }}/>` : html`<${GtaScreen} accent=${accent.primary} onBack=${() => go(RIDE)} onRide=${() => go(RIDE)} onAccount=${() => go(ACCOUNT)}/>`}</main>`
     : html`<main class="scroll" ref=${scroll}><div class="page" key=${page}>${
       page === HOME ? html`<${Home} data=${data} bike=${bike} plan=${plan} finished=${finished} go=${go} onService=${setSelected} onMth=${() => setOpen('mth')} onEdit=${setEditing} onAdd=${() => setEditing(newBike(nextBikeId(data)))} onDelete=${setRemovingBike}/>`

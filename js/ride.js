@@ -106,6 +106,8 @@ export const ride = {
     } catch { toast('Nie udało się uruchomić nagrywania', true); } finally { starting = false; sync(); }
   },
   get starting() { return starting; },
+  /** Czy ktoś poza trasą potrzebuje pozycji, np. udostępnianie jej ekipie. */
+  needsGps: () => false, sync: () => sync(),
   pause() { RideClock.pause(); ride.paused = true; sync(); },
   resume() { RideClock.resume(); ride.paused = false; if (motion.needsAsk && settings.vibration) askMotion(); sync(); },
   /** Kończy nagranie i zwraca jego id, aby ekran mógł zapytać o nazwę. */
@@ -396,7 +398,7 @@ let measuring = false;
 /** Włącza tylko te czujniki, które są teraz potrzebne. Nagrywanie zawsze blokuje wygaszanie ekranu, bo bez tego iOS wstrzyma GPS. */
 export function sync() {
   if (!wanted()) finishMemory();
-  const recording = !!ride.recordingId && !ride.paused; useGps(ride.active || ride.guided || recording || starting); useCompass(ride.guided, onCompass);
+  const recording = !!ride.recordingId && !ride.paused; useGps(ride.active || ride.guided || recording || starting || ride.needsGps()); useCompass(ride.guided, onCompass);
   keepAwake(recording || settings.keepScreenOn && (ride.active || ride.guided));
   const shake = recording && settings.vibration && settings.mthMode !== OFF; if (shake !== measuring) { measuring = shake; shake ? meter.start() : meter.stop(); }
   changed();

@@ -3,7 +3,7 @@ import { settings, changed, toast } from './settings.js';
 import { angleDifference, deg, rad, distanceMeters, bearingTo } from './geo.js';
 
 const agent = navigator.userAgent, apple = /iPhone|iPad|iPod/.test(agent) || /Macintosh/.test(agent) && navigator.maxTouchPoints > 1;
-export const isIos = apple;
+export const isIos = apple, isAndroid = /Android/i.test(agent);
 export const standalone = () => navigator.standalone === true || matchMedia('(display-mode: standalone)').matches || matchMedia('(display-mode: fullscreen)').matches;
 const iosVersion = (() => { const v = /Version\/(\d+)\.(\d+)/.exec(agent) || /OS (\d+)_(\d+)/.exec(agent); return apple && v ? +v[1] + v[2] / 100 : 99; })();
 

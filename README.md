@@ -1,6 +1,6 @@
-# SzuroBuro Garage&Drive na iPhone'a
+# SzuroBuro Garage&Ride na iPhone'a
 
-Aplikacja webowa (PWA) przeniesiona z wersji na Androida 2.2.5B. Nie wymaga kompilacji ani Node.js: katalog `web/` to gotowa strona.
+Wersja Web iOS: aplikacja webowa (PWA) przeniesiona z wersji na Androida 2.2.5B. Nie wymaga kompilacji ani Node.js: katalog `web/` to gotowa strona.
 
 ## Uruchomienie na komputerze
 
@@ -22,6 +22,10 @@ Adres e-mail do zgłaszania pomysłów (`js/app.js`, funkcja `FeatureRequest`) b
 3. Uruchamiaj aplikację z ikony i zezwól na lokalizację.
 
 Znajomym wystarczy wysłać adres strony: w Safari zobaczą ekran powitalny z tą instrukcją, a kreator dopiero po otwarciu z ikony.
+
+Ikona dostaje nazwę „SzuroBuro Garage&Ride” (`apple-mobile-web-app-title` w `index.html` i `manifest.webmanifest`). iOS nie zmienia nazwy już dodanych ikon. Usunięcie ikony kasuje dane, więc przed ponownym dodaniem trzeba zapisać kopię.
+
+Na Androidzie strona najpierw informuje o natywnej aplikacji APK. Różnice w działaniu na iOS są opisane w aplikacji: Menu → Wskazówki iOS.
 
 Bez instalacji iOS może usunąć dane strony po 7 dniach bez wizyty. Aplikacja z ikony ma osobne dane niż karta w Safari.
 Garaż i trasy z Androida przeniesiesz kopią: Ustawienia → Dane i pamięć → Zapisz kopię, a na iPhonie Przywróć.

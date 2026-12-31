@@ -4,7 +4,7 @@ import { lineLength, clamp } from './geo.js';
 
 const metas = new Map();
 const xml = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
-const APP = 'SzuroBuro Garage&Drive';
+const APP = 'SzuroBuro Garage&Ride';
 const MAX_IMPORT = 20 * 1024 * 1024;
 export const row = p => [p.lat, p.lon, p.alt || 0, p.speed || 0, p.time];
 const point = a => ({ lat: a[0], lon: a[1], alt: a[2], speed: a[3], time: a[4] });

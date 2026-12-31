@@ -12,10 +12,10 @@ import { GtaScreen, routeLabel } from './gta.js';
 import { ServicePlanScreen, ServiceHistory, ServiceDetail, ServiceEditor, ServiceHint, LevelDialog, NotesScreen, notesCount, dueLabel, stateColor } from './service.js';
 import { SessionCard, MthSheet } from './mth.js';
 import { BikeHero, BikeEditor, Medallion, Onboarding } from './bikes.js';
-import { SettingsScreen, AboutScreen, AccountScreen, InstallHint, Welcome, needsInstall, applyScale, APP_NAME } from './screens.js';
+import { SettingsScreen, AboutScreen, AccountScreen, InstallHint, Welcome, needsInstall, IosTipsScreen, IosTipsHint, AndroidInfo, needsAndroidInfo, applyScale, APP_NAME } from './screens.js';
 
-const HOME = 'Moje MOTO', PLAN = 'Najbliższy serwis', HISTORY = 'Historia serwisów', RIDE = 'Rejestruj trasę', GTA = 'GTA MODE', NOTES = 'Notatki', MANUAL = 'Wyszukaj service-manual', ACCOUNT = 'Konto ekipy', SETTINGS = 'Ustawienia', ABOUT = 'O aplikacji';
-const MENU = [[HOME, 'moto'], [PLAN, 'schedule'], [HISTORY, 'history'], [RIDE, 'route'], [GTA, 'climb'], [NOTES, 'notes'], [MANUAL, 'search'], [ACCOUNT, 'person'], [SETTINGS, 'tune'], [ABOUT, 'info']];
+const HOME = 'Moje MOTO', PLAN = 'Najbliższy serwis', HISTORY = 'Historia serwisów', RIDE = 'Rejestruj trasę', GTA = 'GTA MODE', NOTES = 'Notatki', MANUAL = 'Wyszukaj service-manual', ACCOUNT = 'Konto ekipy', SETTINGS = 'Ustawienia', TIPS = 'Wskazówki iOS', ABOUT = 'O aplikacji';
+const MENU = [[HOME, 'moto'], [PLAN, 'schedule'], [HISTORY, 'history'], [RIDE, 'route'], [GTA, 'climb'], [NOTES, 'notes'], [MANUAL, 'search'], [ACCOUNT, 'person'], [SETTINGS, 'tune'], [TIPS, 'phone'], [ABOUT, 'info']];
 const TABS = [['Moto', 'moto', HOME, [HOME]], ['Serwis', 'service', PLAN, [PLAN, HISTORY]], ['Trasa', 'route', RIDE, [RIDE, GTA]], ['Menu', 'menu', null, []]];
 
 /** Dane garażu; każda zmiana od razu trafia do pamięci telefonu. */
@@ -36,7 +36,7 @@ const nextBikeId = d => nextId([...d.bikes.map(b => b.id), ...d.services.map(s =
 
 function FeatureRequest({ bike, onDismiss }) {
   const [title, setTitle] = useState(''), [text, setText] = useState(''), [model, setModel] = useState(bike.name), [mth, setMth] = useState(hours(bike.hours));
-  const send = () => { openLink(`mailto:cajos22@gmail.com?subject=${encodeURIComponent(`Sugestia ${APP_NAME}: ${title}`)}&body=${encodeURIComponent(`Tytuł / obszar: ${title}\n\nOpis: ${text}\n\nModel moto: ${model}\nObecne mth: ${mth}`)}`); onDismiss(); };
+  const send = () => { openLink(`mailto:cajos22@gmail.com?subject=${encodeURIComponent(`Sugestia ${APP_NAME} (Web iOS): ${title}`)}&body=${encodeURIComponent(`Tytuł / obszar: ${title}\n\nOpis: ${text}\n\nModel moto: ${model}\nObecne mth: ${mth}`)}`); onDismiss(); };
   return html`<${Dialog} title="Poproś o nową funkcję" onDismiss=${onDismiss} actions=${html`<${Btn} kind="text" onClick=${onDismiss}>Anuluj<//><${Btn} kind="text" onClick=${send}>Otwórz pocztę<//>`}><${Field} label="Tytuł / obszar" value=${title} onInput=${setTitle}/><${Field} label="Opis pomysłu" value=${text} onInput=${setText} multi/><${Field} label="Model moto (opcjonalnie)" value=${model} onInput=${setModel}/><${Field} label="Obecne mth (opcjonalnie)" value=${mth} onInput=${setMth}/><//>`;
 }
 function ManualScreen({ bike }) {
@@ -47,7 +47,7 @@ function ManualScreen({ bike }) {
 function Home({ data, bike, plan, finished, go, onService, onMth, onEdit, onAdd, onDelete }) {
   const next = plan.find(i => i.state !== UNKNOWN), crank = plan.find(i => i.task.category === 'Korba'), track = ride.saved[0], note = [...data.notes].sort((a, b) => b.id - a.id)[0], date = s => +(parseServiceDate(s.date) || 0);
   const latest = data.services.filter(s => s.bikeId === bike.id).sort((a, b) => date(b) - date(a) || b.id - a.id)[0], due = garage.reminders.map(r => { const b = data.bikes.find(x => x.id === r.bikeId); return b && { b, i: planOf(b).find(i => i.task.category === r.category) }; }).filter(x => x?.i && ['SOON', 'OVERDUE'].includes(x.i.state));
-  return html`<${InstallHint}/>${due.length > 0 && html`<div class="card" style=${{ borderColor: COLORS.soon }}><b class="title">${due.length === 1 ? `Serwis: ${due[0].i.task.title}` : `Serwis: prace do zaplanowania (${due.length})`}</b>${due.slice(0, 6).map(({ b, i }) => html`<p style=${{ color: stateColor(i.state) }}>${data.bikes.length > 1 ? `${b.name} • ` : ''}${i.task.title}: ${dueLabel(i).toLowerCase()}</p>`)}
+  return html`<${InstallHint}/><${IosTipsHint} onOpen=${() => go(TIPS)}/>${due.length > 0 && html`<div class="card" style=${{ borderColor: COLORS.soon }}><b class="title">${due.length === 1 ? `Serwis: ${due[0].i.task.title}` : `Serwis: prace do zaplanowania (${due.length})`}</b>${due.slice(0, 6).map(({ b, i }) => html`<p style=${{ color: stateColor(i.state) }}>${data.bikes.length > 1 ? `${b.name} • ` : ''}${i.task.title}: ${dueLabel(i).toLowerCase()}</p>`)}
       <div class="row end"><${Btn} kind="text" onClick=${() => { garage.reminders = []; changed(); }}>Rozumiem<//><${Btn} kind="tonal" onClick=${() => { const first = due[0]; garage.reminders = []; if (first.b.id !== data.activeId) update({ ...data, activeId: first.b.id }); go(PLAN, first.i.task.category); }}>Pokaż plan<//></div></div>`}
     <${BikeHero} bike=${bike} driver=${data.driver} onMth=${onMth} onClick=${() => onEdit(bike)}/>
     ${settings.mthMode === ASK && finished.map(([b, rides]) => html`<${SessionCard} key=${`mth${b.id}`} bike=${b} rides=${rides} onAdd=${v => update(addMth(garage.data, b.id, v, 'SESSION', rides))} onSkip=${() => update(addMth(garage.data, b.id, 0, 'SKIPPED', rides))}/>`)}
@@ -62,7 +62,7 @@ function Home({ data, bike, plan, finished, go, onService, onMth, onEdit, onAdd,
 
 function App() {
   useApp(); const { data } = garage, bike = activeBike(data), level = levelFrom(data.level), accent = useMemo(() => brandAccent(bike.brand), [bike.brand]);
-  const [page, setPage] = useState(ride.recordingId ? RIDE : HOME), [highlight, setHighlight] = useState(null), [menu, setMenu] = useState(false), [wizard, setWizard] = useState(!data.onboarded), [welcome, setWelcome] = useState(() => needsInstall(data.onboarded)), [draft, setDraft] = useState(null), [open, setOpen] = useState(null), [selected, setSelected] = useState(null), [editor, setEditor] = useState(null), [editing, setEditing] = useState(null), [removingBike, setRemovingBike] = useState(null), [removingEntry, setRemovingEntry] = useState(null), [now, setNow] = useState(Date.now()), scroll = useRef(null);
+  const [page, setPage] = useState(ride.recordingId ? RIDE : HOME), [highlight, setHighlight] = useState(null), [menu, setMenu] = useState(false), [wizard, setWizard] = useState(!data.onboarded), [welcome, setWelcome] = useState(() => needsInstall(data.onboarded)), [android, setAndroid] = useState(needsAndroidInfo), [draft, setDraft] = useState(null), [open, setOpen] = useState(null), [selected, setSelected] = useState(null), [editor, setEditor] = useState(null), [editing, setEditing] = useState(null), [removingBike, setRemovingBike] = useState(null), [removingEntry, setRemovingEntry] = useState(null), [now, setNow] = useState(Date.now()), scroll = useRef(null);
   const plan = useMemo(() => planOf(bike), [bike, data.services, data.level, threshold(), Math.floor(now / 3600000)]), go = (p, mark = null) => { setPage(p); setHighlight(mark); setMenu(false); }, close = () => setOpen(null), riding = page === RIDE || page === GTA;
   useEffect(() => { const s = document.documentElement.style; for (const [k, v] of [['--accent', accent.primary], ['--accent2', accent.secondary], ['--container', accent.container], ['--onaccent', accent.onPrimary]]) s.setProperty(k, v); }, [accent]);
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 60000), f = () => { if (!document.hidden) { setNow(Date.now()); remind(); } }; document.addEventListener('visibilitychange', f); return () => { clearInterval(t); document.removeEventListener('visibilitychange', f); }; }, []);
@@ -72,6 +72,7 @@ function App() {
   const finished = settings.mthMode === OFF ? [] : data.bikes.map(b => [b, finishedRides(data, b.id, now, settings.mthGap * 3600000, !!ride.recordingId)]).filter(([, r]) => ridesMth(r, settings.mthCorrection) > 0);
   useEffect(() => { if (settings.mthMode === AUTO) for (const [b, rides] of finished) { const add = ridesMth(rides, settings.mthCorrection); update(addMth(garage.data, b.id, add, 'SESSION', rides)); toast(`${b.name}: doliczono ${hours(add)} mth`, true); } });
   const saveBike = f => update({ ...garage.data, bikes: garage.data.bikes.map(b => b.id === bike.id ? f(b) : b) }), item = plan.find(i => i.task.category === selected);
+  if (android) return html`<div class="backdrop"/><main class="scroll"><${AndroidInfo} onStay=${() => setAndroid(false)}/></main><${Toasts}/>`;
   if (welcome) return html`<div class="backdrop"/><main class="scroll"><${Welcome} onStay=${() => setWelcome(false)}/></main><${Toasts}/>`;
   if (wizard) return html`<div class="backdrop"/><main class="scroll"><${Onboarding} data=${data} id=${data.onboarded ? nextBikeId(data) : data.activeId} base=${newBike(0)} onSkip=${() => { update({ ...data, onboarded: true }); setWizard(false); }} onSave=${d => { update(d); setWizard(false); go(HOME); }}/></main><${Toasts}/>`;
   const bar = !riding || !ride.fullscreen && (page !== RIDE || !ride.guided);
@@ -85,6 +86,7 @@ function App() {
       : page === MANUAL ? html`<${ManualScreen} key=${bike.id} bike=${bike}/>`
       : page === ACCOUNT ? html`<${AccountScreen} driver=${data.driver} level=${level} onProfile=${(nick, lv) => update({ ...withLevel(garage.data, lv), driver: nick })}/>`
       : page === SETTINGS ? html`<${SettingsScreen} data=${data} recording=${!!ride.recordingId} onDriver=${driver => update({ ...garage.data, driver })} onLevel=${() => setOpen('level')} onAccount=${() => go(ACCOUNT)} onAbout=${() => go(ABOUT)} onRestored=${() => { sessionStorage.setItem('sb.toast', 'Kopia przywrócona'); location.reload(); }}/>`
+      : page === TIPS ? html`<${IosTipsScreen}/>`
       : html`<${AboutScreen} driver=${data.driver} onRequest=${() => setOpen('request')} onWizard=${() => setWizard(true)}/>`}</div></main>`}
     ${bar && html`<nav class="tabbar">${TABS.map(([label, icon, to, pages]) => html`<button type="button" key=${label} class=${pages.includes(page) ? 'on' : ''} aria-current=${pages.includes(page) ? 'page' : undefined} onClick=${() => to ? go(to) : setMenu(true)}><i><${Icon} name=${icon}/></i>${label}</button>`)}</nav>`}
     ${menu && html`<${Sheet} onDismiss=${() => setMenu(false)} label="Menu">${MENU.filter(([p]) => p !== ACCOUNT || configured).map(([p, icon]) => html`<button type="button" class=${`menuitem ${p === page ? 'on' : ''}`} onClick=${() => go(p)}><${Icon} name=${icon}/>${p}</button>`)}<//>`}

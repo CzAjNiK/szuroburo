@@ -1,8 +1,8 @@
 {
   "id": "./",
-  "name": "SzuroBuro Garage&Drive",
-  "short_name": "SzuroBuro",
-  "description": "Garaż, serwis i trasy enduro",
+  "name": "SzuroBuro Garage&Ride",
+  "short_name": "SzuroBuro Garage&Ride",
+  "description": "Garaż, serwis i trasy enduro. Wersja Web iOS.",
   "lang": "pl",
   "start_url": "./",
   "scope": "./",

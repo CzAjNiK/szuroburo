@@ -11,10 +11,10 @@ import { LevelPicker } from './service.js';
 import { MthSettings } from './mth.js';
 import { MapLayerSwitches, stampText } from './gta.js';
 import { dayText } from './places.js';
-import { isIos, standalone } from './sensors.js';
+import { isIos, isAndroid, standalone } from './sensors.js';
 import { VERSION } from '../config.js';
 
-export const APP_NAME = 'SzuroBuro Garage&Drive';
+export const APP_NAME = 'SzuroBuro Garage&Ride';
 const levelName = id => LEVELS.find(l => l.id === id)?.label;
 export const Section = ({ title, icon, children }) => html`<section class="card"><b class="title row"><${Icon} name=${icon} class="accent"/>${title}</b>${children}</section>`;
 const Row = ({ title, detail, children }) => html`<div class="row"><div class="grow">${title}${detail && html`<small class="muted">${detail}</small>`}</div>${children}</div>`;
@@ -63,9 +63,9 @@ export function SettingsScreen({ data, recording, onDriver, onLevel, onAccount, 
       <${Btn} kind="outline" class="wide" onClick=${async () => { setStatus('Sprawdzam…'); const found = await checkUpdate(); setStatus(found == null ? 'Nie udało się sprawdzić. Połącz się z internetem.' : found ? recording ? 'Jest nowa wersja. Wczyta się po zakończeniu nagrywania i ponownym otwarciu aplikacji.' : 'Wczytuję nową wersję…' : 'Masz najnowszą wersję.'); }}>Sprawdź uaktualnienia<//><//>`;
 }
 
-const NEWS = ['Wersja na iPhone’a: działa z ekranu początkowego, także bez zasięgu', 'Blokada wygaszania ekranu podczas nagrywania i czarny ekran oszczędzający baterię', 'Kopia zapasowa przenosi garaż i trasy z Androida na iPhone’a i z powrotem',
+const NEWS = ['Wskazówki iOS w menu: co działa inaczej niż na Androidzie', 'Wersja Web iOS na iPhone’a: działa z ekranu początkowego, także bez zasięgu', 'Blokada wygaszania ekranu podczas nagrywania i czarny ekran oszczędzający baterię', 'Kopia zapasowa przenosi garaż i trasy z Androida na iPhone’a i z powrotem',
   'Planowanie: narysuj palcem odcinek, którym ma biec trasa', 'Trasa: dotknij szlaku na mapie, aby zobaczyć jego nazwę i ruszyć; aplikacja nie podstawia już najbliższej trasy', 'Przejezdne trasy: dorysuj brakujące połączenie, a ekipa potwierdzi, czy da się przejechać', 'GTA MODE: autor miejsca i admin mogą poprawić ślad, także rysując palcem, oraz wyniki prób, czasówek i podjazdów', 'Nawigacja: widok 3D, sama mapa na pełnym ekranie i kierunek na postoju', 'Szlaki ekipy z GTA MODE widoczne także na ekranie „Trasa”', 'Planowanie trasy przez wybrane miejsca, także na przełaj przez pole', 'Warstwy mapy: nazwy miejscowości, główne drogi i legalne drogi gruntowe na zielono', 'Motogodziny liczone z jazdy: jedno pytanie po całej sesji, stan licznika i historia z cofaniem', 'Tory cross/enduro i leśniczówki do 60 km na obu mapach, z kartą i linkiem do strony toru', 'Zdjęcie przy miejscu na mapie ekipy, z aparatu albo galerii', 'Trasy terenowe: drogami polnymi i leśnymi, z dala od zabudowy, także offline', 'Praca bez zasięgu: miejsca, wyniki i oceny wysyłają się same', 'Zaliczanie podjazdów przejazdem i jazda na czas z rankingiem', 'Styl jazdy Amator, Średniozaawansowany lub Pro dopasowuje terminy serwisu'];
-export const AboutScreen = ({ driver, onRequest, onWizard }) => html`<img class="logo1" src="img/logo1.jpg" alt="SzuroBuro Enduro"/><div class="center"><b class="big">${APP_NAME}</b><p class="muted">Garaż, serwis i trasy enduro</p><span class="version">Wersja ${VERSION}</span></div>
+export const AboutScreen = ({ driver, onRequest, onWizard }) => html`<img class="logo1" src="img/logo1.jpg" alt="SzuroBuro Enduro"/><div class="center"><b class="big">${APP_NAME}</b><p class="muted">Garaż, serwis i trasy enduro • wersja Web iOS na iPhone’a</p><span class="version">Wersja ${VERSION}</span></div>
   <${Section} title="Co nowego" icon="download">${NEWS.map(n => html`<p>• ${n}</p>`)}<//>
   <${Section} title="Masz pomysł?" icon="edit"><p class="muted">Napisz, czego brakuje w garażu albo na trasie.</p><${Btn} class="wide" onClick=${onRequest}>Poproś o nową funkcję<//><//>
   <${Section} title="Profil" icon="moto"><p>${driver || 'Nieustawiony szofer'}</p><div><${Btn} kind="text" onClick=${onWizard}>Uruchom kreator ponownie<//></div><//>
@@ -123,9 +123,9 @@ const choice = prefs('web');
 export const needsInstall = onboarded => isIos && !standalone() && !onboarded && !choice.get('stay');
 export function Welcome({ onStay }) {
   const link = location.origin + location.pathname, step = (n, art, title, detail) => html`<li class="card row"><b class="stepno">${n}</b><div class="grow"><b class="title">${title}</b><small class="muted">${detail}</small></div>${art}</li>`;
-  return html`<div class="page wizard"><img class="wizardlogo" src="img/icon-192.png" alt="Logo SzuroBuro"/><h1 class="accent center">${APP_NAME}</h1><p class="muted center">Garaż, serwis i trasy enduro na iPhonie</p>
+  return html`<div class="page wizard"><img class="wizardlogo" src="img/icon-192.png" alt="Logo SzuroBuro"/><h1 class="accent center">${APP_NAME}</h1><p class="muted center">Garaż, serwis i trasy enduro • wersja Web iOS</p>
     ${insideApp ? html`<div class="card selected"><b class="title">Najpierw otwórz w Safari</b><p class="muted">Ten link otworzył się wewnątrz innej aplikacji, a z niej nie da się zainstalować SzuroBuro. Skopiuj adres i wklej go w Safari.</p><${Btn} class="wide" onClick=${() => navigator.clipboard.writeText(link).then(() => toast('Skopiowano adres'), () => toast(link, true))}>Kopiuj adres<//></div>` : html`<b class="big">Zainstaluj w trzech krokach</b>`}
-    <ol class="steps">${step(1, SHARE, 'Dotknij „Udostępnij”', 'Kwadrat ze strzałką w górę. Jeśli go nie widać, dotknij najpierw ••• przy pasku adresu.')}${step(2, PLUS, 'Wybierz „Do ekranu początkowego”', 'Przewiń listę w dół, a potem dotknij „Dodaj”. „Otwórz jako aplikację” zostaw włączone.')}${step(3, html`<img class="stepicon" src="img/icon-180.png" alt=""/>`, 'Otwórz SzuroBuro z ikony', 'Tam ustawisz swój motocykl. Możesz potem zamknąć tę kartę.')}</ol>
+    <ol class="steps">${step(1, SHARE, 'Dotknij „Udostępnij”', 'Kwadrat ze strzałką w górę. Jeśli go nie widać, dotknij najpierw ••• przy pasku adresu.')}${step(2, PLUS, 'Wybierz „Do ekranu początkowego”', 'Przewiń listę w dół, a potem dotknij „Dodaj”. „Otwórz jako aplikację” zostaw włączone.')}${step(3, html`<img class="stepicon" src="img/icon-180.png" alt=""/>`, 'Otwórz SzuroBuro Garage&Ride z ikony', 'Tam ustawisz swój motocykl. Możesz potem zamknąć tę kartę.')}</ol>
     <p class="small muted">Aplikacja z ikony ma osobne dane, działa bez zasięgu i nie gasi ekranu podczas nagrywania trasy. Potrzebny jest iOS 16.4 lub nowszy.</p>
     <div class="center"><${Btn} kind="text" onClick=${() => { choice.set({ stay: true }); onStay(); }}>Zostaję w przeglądarce<//></div></div>`;
 }
@@ -134,3 +134,25 @@ export function InstallHint() {
   const seen = prefs('web'), [open, setOpen] = useState(isIos && !standalone() && !seen.get('installHint')); if (!open) return null;
   return html`<div class="card selected"><b class="title">Zainstaluj na iPhonie</b><p class="muted">W Safari dotknij „Udostępnij”, a potem „Do ekranu początkowego”. Bez tego iOS może usunąć garaż i trasy po 7 dniach bez otwierania strony.</p><div class="row end"><${Btn} kind="text" onClick=${() => { seen.set({ installHint: true }); setOpen(false); }}>Rozumiem<//></div></div>`;
 }
+
+// --- wskazówki o działaniu na iOS ---
+const IOS_TIPS = [
+  ['Nagrywanie trasy', 'route', ['Ekran musi być włączony, a aplikacja otwarta. Przycisk blokady, przejście do innej aplikacji lub rozmowa robią przerwę w śladzie. Po powrocie nagranie trwa dalej.', 'Ekran nie gaśnie sam. Aby oszczędzać baterię, użyj w czasie nagrywania przycisku „Przyciemnij ekran” na mapie zamiast przycisku blokady. Wrócisz, dotykając ekranu dwa razy.', 'Wyłącz tryb niskiego zużycia energii, bo może wygaszać ekran mimo blokady.']],
+  ['Zgody', 'center', ['Zezwól na lokalizację podczas używania i zostaw włączone „Dokładne położenie”. Gdy GPS nie działa, sprawdź w Ustawieniach iPhone’a: Prywatność → Usługi lokalizacji.', 'O czujniki ruchu iPhone pyta dopiero po dotknięciu przycisku. Bez tej zgody nie zadziała pomiar drgań silnika.']],
+  ['Dane', 'layers', ['Aplikacja z ikony i karta w Safari mają osobne dane. Używaj ikony.', 'Usunięcie ikony kasuje garaż i trasy. Najpierw zapisz kopię: Ustawienia → Dane i pamięć → Zapisz kopię, potem „Zachowaj w Plikach”.', 'Ta sama kopia przenosi dane między iPhone’em a aplikacją na Androida.']],
+  ['Powiadomienia i dźwięk', 'schedule', ['Przypomnienia serwisowe zobaczysz po otwarciu aplikacji, nie jako powiadomienia w tle.', 'Zamiast wibracji są dźwięki, więc podgłośnij telefon przed jazdą.', 'Zmiany dla ekipy zrobione bez zasięgu wyślą się, gdy otworzysz aplikację z internetem.']],
+  ['Uaktualnienia', 'download', ['Nowa wersja pobiera się sama. Aby ją wczytać, zamknij aplikację w przełączniku aplikacji i otwórz ponownie.']]
+];
+export const IosTipsScreen = () => html`<${SectionHeader} title="Wskazówki iOS" subtitle="Co w wersji Web iOS działa inaczej niż na Androidzie"/>${IOS_TIPS.map(([title, icon, tips]) => html`<${Section} title=${title} icon=${icon}>${tips.map(t => html`<p>• ${t}</p>`)}<//>`)}`;
+/** Najważniejsza różnica pokazana raz na stronie głównej; reszta jest w menu. */
+export function IosTipsHint({ onOpen }) {
+  const [open, setOpen] = useState(isIos && !choice.get('iosTips')); if (!open) return null;
+  const close = () => { choice.set({ iosTips: true }); setOpen(false); };
+  return html`<div class="card selected"><b class="title">Zanim ruszysz z iPhone’em</b><p class="muted">Trasa nagrywa się tylko przy włączonym ekranie i otwartej aplikacji. Nie blokuj telefonu, użyj „Przyciemnij ekran”.</p><div class="row end"><${Btn} kind="text" onClick=${close}>Rozumiem<//><${Btn} kind="tonal" onClick=${() => { close(); onOpen(); }}>Wszystkie wskazówki<//></div></div>`;
+}
+/** Android ma pełną aplikację, a ta wersja powstała dla iOS. Wybór zostaje zapamiętany. */
+export const needsAndroidInfo = () => isAndroid && !choice.get('androidStay');
+export const AndroidInfo = ({ onStay }) => html`<div class="page wizard"><img class="wizardlogo" src="img/icon-192.png" alt="Logo SzuroBuro"/><h1 class="accent center">${APP_NAME}</h1><p class="muted center">To jest wersja Web iOS, przeznaczona dla iPhone’a</p>
+    <div class="card selected"><b class="title">Na Androida jest natywna aplikacja APK</b><p>Zainstaluj ją zamiast tej strony. Nagrywa trasę także przy zgaszonym ekranie, wibruje i przypomina o serwisie w tle.</p><p class="muted">O plik APK poproś kogoś z ekipy.</p></div>
+    <p class="small muted">Masz już dane w tej wersji? Zapisz kopię w Ustawieniach i przywróć ją w aplikacji na Androida.</p>
+    <div class="center"><${Btn} kind="text" onClick=${() => { choice.set({ androidStay: true }); onStay(); }}>Zostaję w wersji Web<//></div></div>`;

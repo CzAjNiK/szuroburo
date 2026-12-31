@@ -14,7 +14,7 @@ const store = prefs('app_settings');
 // Nazwy kluczy jak na Androidzie; ostatni istnieje tylko w wersji web.
 const FIELDS = {
   miles: ['miles', false], keepScreenOn: ['keep_screen_on', true], sunMode: ['sun_mode', false], nav3d: ['nav_3d', true], fullHints: ['full_hints', false],
-  mapNames: ['map_names', true], mapRoads: ['map_roads', true], legalRoads: ['map_legal', true], crewLanes: ['map_lanes', true], speedZoom: ['speed_zoom', true],
+  mapNames: ['map_names', true], mapRoads: ['map_roads', true], legalRoads: ['map_legal', true], crewLanes: ['map_lanes', true], guessRoads: ['map_guess', true], ownRides: ['own_rides', true], northUp: ['north_up', false], snapRoads: ['snap_roads', true], speedZoom: ['speed_zoom', true],
   mthMode: ['mth_mode', 0], mthIdle: ['mth_idle', 3], mthGap: ['mth_gap', 3], mthCorrection: ['mth_correction', 100], vibration: ['mth_vibration', false], vibrationLevel: ['mth_vibration_level', 1],
   notifySoon: ['notify_soon', true], notifyOverdue: ['notify_overdue', true], cacheMb: ['map_cache_mb', 600], sound: ['web_sound', true]
 };

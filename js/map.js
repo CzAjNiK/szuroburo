@@ -1,5 +1,5 @@
 // Mapa: linie tras, znaczniki, kamera nawigacji i drogi. Odpowiedniki: RouteMap.kt, RoadOverlay.kt, PlacesOverlay.kt, MotoArt.kt
-import { html, useEffect, useRef, useState } from './ui.js';
+import { html, useEffect, useRef, useState, MapButton, Icon } from './ui.js';
 import { ICONS } from './icons.js';
 import { registerTiles, ask } from './tiles.js';
 import { settings, toast } from './settings.js';
@@ -22,10 +22,10 @@ const STYLE = {
   layers: [
     { id: 'bg', type: 'background', paint: { 'background-color': '#17191C' } },
     { id: 'osm', type: 'raster', source: 'osm', paint: { 'raster-fade-duration': 100 } }, { id: 'sat', type: 'raster', source: 'sat', layout: { visibility: 'none' }, paint: { 'raster-fade-duration': 100 } },
-    ...[['main', ['!', ['in', ['get', 'k'], ['literal', ['ALLOWED', 'OPEN']]]], MAIN_ZOOM], ['dirt', ['in', ['get', 'k'], ['literal', ['ALLOWED', 'OPEN']]], DIRT_ZOOM]].map(([id, filter, minzoom]) => ({
-      id, type: 'line', source: 'roads', filter, minzoom, layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: {
-        'line-opacity': .65, 'line-color': ['match', ['get', 'k'], 'ALLOWED', '#39E65A', 'OPEN', '#96F0A0', '#FFE8A0'],
-        'line-width': ['interpolate', ['linear'], ['zoom'], 13 - Z, ['match', ['get', 'k'], 'HIGHWAY', 2.6, 'PRIMARY', 2.1, 'SECONDARY', 1.5, 'ALLOWED', 4, 2], 18 - Z, ['match', ['get', 'k'], 'HIGHWAY', 5.2, 'PRIMARY', 4.2, 'SECONDARY', 3, 'ALLOWED', 8, 4]]
+    ...[['main', ['!', ['in', ['get', 'k'], ['literal', ['ALLOWED', 'OPEN', 'GUESS', 'FOREST', 'LOCAL']]]], MAIN_ZOOM], ['local', ['==', ['get', 'k'], 'LOCAL'], DIRT_ZOOM], ['guess', ['in', ['get', 'k'], ['literal', ['GUESS', 'FOREST']]], DIRT_ZOOM], ['dirt', ['in', ['get', 'k'], ['literal', ['ALLOWED', 'OPEN']]], DIRT_ZOOM]].map(([id, filter, minzoom]) => ({
+      id, type: 'line', source: 'roads', filter, minzoom, layout: { 'line-cap': id === 'guess' ? 'butt' : 'round', 'line-join': 'round' }, paint: {
+        'line-opacity': .65, 'line-color': ['match', ['get', 'k'], 'ALLOWED', '#39E65A', 'OPEN', '#96F0A0', 'GUESS', '#96F0A0', 'FOREST', '#FFA94D', '#FFE8A0'], ...id === 'guess' ? { 'line-dasharray': [2, 1.4] } : {},
+        'line-width': ['interpolate', ['linear'], ['zoom'], 13 - Z, ['match', ['get', 'k'], 'HIGHWAY', 2.6, 'PRIMARY', 2.1, 'SECONDARY', 1.5, 'LOCAL', 1.3, 'ALLOWED', 4, 2], 18 - Z, ['match', ['get', 'k'], 'HIGHWAY', 5.2, 'PRIMARY', 4.2, 'SECONDARY', 3, 'LOCAL', 2.6, 'ALLOWED', 8, 4]]
       }
     })),
     ...['low', 'high'].flatMap(source => [false, true].map(dashed => ({
@@ -102,22 +102,24 @@ class Controller {
     this.props = p; const c = p.content || {}; if (!this.ready) return;
     const m = this.map, sat = p.layer === 'SATELLITE';
     if (this.sat !== sat) { this.sat = sat; m.setLayoutProperty('osm', 'visibility', sat ? 'none' : 'visible'); m.setLayoutProperty('sat', 'visibility', sat ? 'visible' : 'none'); }
-    const layers = { names: !!p.extras && sat && settings.mapNames, main: !!p.extras && sat && settings.mapRoads, dirt: !!p.extras && settings.legalRoads }, look = JSON.stringify(layers);
+    const layers = { names: !!p.extras && sat && settings.mapNames, main: !!p.extras && sat && settings.mapRoads, dirt: !!p.extras && settings.legalRoads, guess: !!p.extras && settings.guessRoads, local: !!p.extras && settings.guessRoads }, look = JSON.stringify(layers);
     if (this.look !== look) { this.look = look; this.layers = layers; for (const k in layers) m.setLayoutProperty(k, 'visibility', layers[k] ? 'visible' : 'none'); this.cells(); }
-    const key = [c.route, c.trail, c.nearby, c.via, c.lanes, c.allowed, c.bold, c.nearbyAccent, p.accent, c.pois];
+    const key = [c.route, c.trail, c.nearby, c.via, c.lanes, c.allowed, c.bold, c.nearbyAccent, p.accent, c.pois, c.ridden, c.closed];
     if (!this.drawn || key.some((v, i) => v !== this.drawn[i])) { this.drawn = key; this.lines(c, p.accent); }
     const position = c.position || c.trail?.[c.trail.length - 1] || null, approach = position && c.approach;
     if (approach || this.approached) { this.approached = !!approach; this.lines(c, p.accent, approach && [position, c.approach]); }
-    this.position = position; this.tilted = !!(p.tilt && p.follow && c.navigating && c.heading != null);
+    this.position = position; this.tilted = !!(p.tilt && !p.north && p.follow && c.navigating && c.heading != null);
     this.camera(c, position); m.triggerRepaint();
   }
   lines(c, accent, approach) {
     const low = [], high = [], wide = c.bold ? 1.5 : 1; let order = 0;
     const add = (to, points, color, width, { casing, dashed = false } = {}) => { if (!points || points.length < 2) return; const g = { type: 'LineString', coordinates: points.map(lonLat) }, f = (c, w, d) => to.push({ type: 'Feature', geometry: g, properties: { c, w, d, o: order++ } }); if (casing) f(casing, width + 3, false); f(color, width, dashed); };
+    for (const l of c.ridden || []) { add(low, l, '#17191C', 4.5 * wide); add(low, l, '#C6E619', 2.5 * wide); }
     for (const l of c.lanes || []) { add(low, l.points, '#17191C', 6 * wide); add(low, l.points, laneColor(l, c.allowed || new Set()), 3.5 * wide, { dashed: laneState(l) !== OPEN }); }
     for (const n of c.nearby || []) if (c.nearbyAccent) { add(low, n, '#17191C', 6 * wide); add(low, n, accent, 3 * wide, { dashed: true }); } else add(low, n, '#465464', 3, { casing: 'rgba(255,255,255,.78)', dashed: true });
     add(high, c.route, accent, 6 * wide, { casing: '#fff' }); add(high, c.trail, '#FFD60A', 4 * wide, { casing: '#17191C' });
     for (const s of c.via || []) if (s.length > 1) add(high, s, '#1E78E6', 3 * wide);
+    for (const s of c.closed || []) add(high, s, '#E03131', 4 * wide);
     if (approach) add(high, approach, '#fff', 4, { casing: '#17191C', dashed: true });
     if (low.length || this.hadLow) this.map.getSource('low').setData({ type: 'FeatureCollection', features: low }); this.hadLow = low.length > 0;
     this.map.getSource('high').setData({ type: 'FeatureCollection', features: high });
@@ -168,8 +170,8 @@ class Controller {
   place(cam) {
     const m = this.map, p = this.props, top = p.top || 0, bottom = p.bottom || 0; this.shown = cam;
     if (this.autoZoom != null && Math.abs(this.autoZoom - m.getZoom()) > .05) this.autoZoom = null;
-    const zoom = cam.zoom != null && this.autoZoom != null ? cam.zoom : m.getZoom(), y = top + (this.height - top - bottom) * (cam.heading == null ? .5 : .84);
-    m.easeTo({ center: [cam.lon, cam.lat], zoom, bearing: cam.heading ?? m.getBearing(), pitch: this.tilted ? TILT : 0, offset: [0, y - this.height / 2], duration: 0 });
+    const zoom = cam.zoom != null && this.autoZoom != null ? cam.zoom : m.getZoom(), y = top + (this.height - top - bottom) * (cam.heading == null || p.north ? .5 : .84);
+    m.easeTo({ center: [cam.lon, cam.lat], zoom, bearing: p.north ? 0 : cam.heading ?? m.getBearing(), pitch: this.tilted ? TILT : 0, offset: [0, y - this.height / 2], duration: 0 });
     if (this.autoZoom != null) this.autoZoom = m.getZoom();
   }
 
@@ -219,7 +221,7 @@ class Controller {
       for (let row = Math.floor(b.getSouth() / h); row <= Math.floor(b.getNorth() / h); row++) for (let column = Math.floor(b.getWest() / w); column <= Math.floor(b.getEast() / w); column++) out.push({ dirt, row, column, d: Math.hypot((row + .5) * h - mid.lat, ((column + .5) * w - mid.lng) * .63) });
       return out.sort((x, y) => x.d - y.d).slice(0, limit);
     };
-    const wanted = [...(L.names || L.main) && zoom >= MAIN_ZOOM ? cover(false, 6) : [], ...L.dirt && zoom >= DIRT_ZOOM ? cover(true, 9) : []], id = c => `${c.dirt}:${c.row}:${c.column}`, asked = wanted.map(id).sort().join(' ');
+    const wanted = [...(L.names || L.main) && zoom >= MAIN_ZOOM ? cover(false, 6) : [], ...(L.dirt || L.guess) && zoom >= DIRT_ZOOM ? cover(true, 9) : []], id = c => `${c.dirt}:${c.row}:${c.column}`, asked = wanted.map(id).sort().join(' ');
     if (asked === this.asked) return; this.asked = asked; const mine = this.job = {};
     (async () => {
       const old = [], live = () => this.job === mine && !this.dead;
@@ -245,23 +247,32 @@ class Controller {
   }
   /** Ruch palca zamienia się w pozycję w terenie. */
   geo(x, y) { const p = this.map.unproject([x, y]); return { lat: p.lat, lon: p.lng }; }
+  /** Ustawia północ u góry po obróceniu mapy palcami. */
+  north() { this.map.easeTo({ bearing: 0, pitch: 0, duration: 300 }); }
   zoomBy(d) { this.map.easeTo({ zoom: this.map.getZoom() + d, duration: 200 }); }
   destroy() { this.dead = true; cancelAnimationFrame(this.frame); this.map.remove(); }
 }
 
 /**
- * content: {route, trail, nearby, pois, position, heading, approach, navigating, nearbyAccent, bold, pin, via, places, spots, lanes, allowed, focus}
- * speed (m/s) włącza samoczynne przybliżenie, tilt pochyla mapę w nawigacji, extras dodaje nazwy i drogi według ustawień.
+ * content: {route, trail, nearby, pois, position, heading, approach, navigating, nearbyAccent, bold, pin, via, places, spots, lanes, allowed, ridden, closed, focus}
+ * speed (m/s) włącza samoczynne przybliżenie, tilt pochyla mapę w nawigacji, extras dodaje nazwy i drogi według ustawień,
+ * north trzyma północ u góry także w czasie jazdy.
  */
 export function RouteMap(props) {
   const box = useRef(null), canvas = useRef(null), ctl = useRef(null), [broken, setBroken] = useState(false);
   useEffect(() => { try { ctl.current = new Controller(box.current, canvas.current); ctl.current.update(props); props.onMap?.(ctl.current); } catch (e) { console.error(e); setBroken(true); } return () => { ctl.current?.destroy(); ctl.current = null; }; }, []);
   useEffect(() => { ctl.current?.update(props); });
-  const c = props.content || {}, tilted = props.tilt && props.follow && c.navigating && c.heading != null, sat = props.layer === 'SATELLITE';
+  const c = props.content || {}, tilted = props.tilt && !props.north && props.follow && c.navigating && c.heading != null, sat = props.layer === 'SATELLITE';
   return html`<div class=${`map ${props.class || ''}`}><div class="mapbox" ref=${box}/><canvas ref=${canvas}/>${tilted && html`<div class="horizon"/>`}
     <small class="credit" style=${{ bottom: (props.bottom || 0) + 2 + 'px' }}>${sat ? '© Esri, Maxar • © OpenStreetMap' : '© OpenStreetMap'}</small>${broken && html`<p class="nomap">Ta przeglądarka nie potrafi wyświetlić mapy (brak WebGL).</p>`}</div>`;
 }
 
+/** Pokazuje północ. Prostuje mapę obróconą palcami, a w czasie śledzenia (onTurn) przełącza kierunek jazdy i północ. */
+export function Compass({ map, onTurn }) {
+  const [turn, setTurn] = useState(0);
+  useEffect(() => { if (!map) return; const m = map.map, read = () => setTurn(Math.round(m.getBearing())); m.on('rotate', read); read(); return () => { m.off('rotate', read); }; }, [map]);
+  return (onTurn || turn !== 0) && html`<${MapButton} label=${onTurn ? settings.northUp ? 'Obracaj mapę w kierunku jazdy' : 'Ustaw północ u góry na stałe' : 'Ustaw północ u góry'} onClick=${() => onTurn ? onTurn() : map.north()}><${Icon} name="compass" rotate=${-turn}/><//>`;
+}
 /** Warstwa nad mapą, która zamienia ruch palca na kreskę w terenie; drugi argument onStroke to dokładność palca w metrach. */
 export function DrawLayer({ map, onStroke, accent }) {
   const ref = useRef(null), line = useRef(null);

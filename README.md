@@ -44,5 +44,7 @@ Garaż i trasy z Androida przeniesiesz kopią: Ustawienia → Dane i pamięć �
 
 - `js/app.js` start, menu i strona główna; `js/ride.js` GPS, nagrywanie i nawigacja; `js/sensors.js` blokada ekranu, kompas i drgania.
 - `js/worker.js` i `js/router.js` planer dróg terenowych; `js/crew.js` i `js/community.js` ekipa i serwer.
+- Planer przykleja narysowaną kreskę do dróg (`snap`), łączy przerwy do 80 m (150 m między ślepymi końcami) i traktuje nagrane przejazdy jako drogi. Zasięg to 35 km; powyżej 20 km pobiera dane bez budynków.
+- Warstwa dróg pokazuje też szacowaną sieć (`parseRoads`): ścieżki, przerwy, drogi lokalne i leśne. Po zmianie jej danych podnieś `ROADS` w `js/worker.js` i `VERSION` w `RoadStore.kt` na Androidzie.
 - `js/garage.js` motocykle, interwały i motogodziny; `js/backup.js` kopia zgodna z Androidem.
 - `vendor/` MapLibre GL JS 4.7.1 (BSD-3) oraz Preact (MIT) z htm (Apache-2.0).

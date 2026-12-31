@@ -1,6 +1,6 @@
 // Karty miejsc, dróg i punktów publicznych. Odpowiedniki: PlaceSheet.kt, SpotSheet.kt, LaneScreens.kt, PhotoSection z PlacePhotos.kt
 import { html, useState, useEffect, useMemo, useApp, useBack, useAsync, Icon, Btn, IconBtn, MapButton, Field, Progress, Switch, Dialog, Confirm, Sheet, PlaceBadge, Stars, Portal, pickFile, openLink, COLORS } from './ui.js';
-import { RouteMap, DrawLayer, roadsUrl } from './map.js';
+import { RouteMap, DrawLayer, Compass, roadsUrl } from './map.js';
 import { crew, READY, SIGNED, NO_CREW, LIMITS } from './crew.js';
 import { PLACE, PLACE_TYPES, laneState, NEW, OPEN, BLOCKED, starsOf, completedBy, genitive } from './community.js';
 import { distanceMeters, lineLength, extendLane } from './geo.js';
@@ -84,7 +84,7 @@ export const TrackInfo = ({ spot }) => html`${spot.details.map(d => html`<p>${d}
   ${spot.phone && html`<${Btn} kind="outline" class="wide" onClick=${() => openLink('tel:' + spot.phone.replace(/[^+\d]/g, ''))}>Zadzwoń: ${spot.phone}<//>`}
   <p class="small muted">${spot.crew ? 'Tor dodany przez ekipę.' : `Dane z OpenStreetMap${spot.website ? '' : ', bez strony toru'}. Mapa nie potwierdza, że tor jest legalny i czynny, więc sprawdź to u zarządcy.`}</p>`;
 
-export const MapTools = ({ map }) => html`<${MapButton} icon="layers" label=${ride.layer === 'MAP' ? 'Pokaż zdjęcia satelitarne' : 'Pokaż mapę'} active=${ride.layer === 'SATELLITE'} onClick=${ride.toggleLayer}/><${MapButton} icon="add" label="Przybliż" onClick=${() => map?.zoomBy(1)}/><${MapButton} icon="remove" label="Oddal" onClick=${() => map?.zoomBy(-1)}/>`;
+export const MapTools = ({ map, onTurn }) => html`<${Compass} map=${map} onTurn=${onTurn}/><${MapButton} icon="layers" label=${ride.layer === 'MAP' ? 'Pokaż zdjęcia satelitarne' : 'Pokaż mapę'} active=${ride.layer === 'SATELLITE'} onClick=${ride.toggleLayer}/><${MapButton} icon="add" label="Przybliż" onClick=${() => map?.zoomBy(1)}/><${MapButton} icon="remove" label="Oddal" onClick=${() => map?.zoomBy(-1)}/>`;
 /** Rysowanie nowej drogi palcem; center to miejsce, które mapa pokazuje na początku. */
 export function LaneEditor({ center, accent, onClose, onSaved }) {
   useApp(); const [line, setLine] = useState([]), [undo, setUndo] = useState([]), [drawing, setDrawing] = useState(false), [hint, setHint] = useState(''), [map, setMap] = useState(null), [name, setName] = useState(''), [ridden, setRidden] = useState(false);

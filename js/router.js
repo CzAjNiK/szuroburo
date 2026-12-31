@@ -1,8 +1,15 @@
 // Planer dla motocykla terenowego na danych OpenStreetMap i warstwa dróg na mapie.
 // Odpowiednik: terrain/TerrainRouter.kt oraz RoadStore.parse. Działa w wątku worker.js.
-import { pos, clamp, rad, everyMeters, samePos, pairs } from './geo.js';
+import { pos, clamp, rad, everyMeters, samePos, pairs, RouteGeometry } from './geo.js';
 
 const M = 111194.93, CELL = 60, STEP = 20, GAP = 130, MAX_OFF_MAP = 1500, MAX_SHORTCUT = 350, FOREST_RATE = 2.5, CROSS_RATE = 2.5, ON_ROAD = 20, CONNECTED = 4000, LANE_RATE = .6, LANE_END = 80;
+/** W trybie „Legalnie” las i zakaz to ostateczność: planer nadłoży 40 lub 80 m, żeby ominąć jeden metr. */
+const CLOSED_RATE = 40, REFUSED_RATE = 80, CLOSED_CROSS = 60, /** Cudze pole poza życzeniem kierowcy też nie jest drogą. */ FIELD_RATE = 45;
+/** Przejechane odcinki: koszt, dokładność GPS i zasięg łączenia końców z siecią. */
+const OWN_RATE = .8, OWN_NEAR = 15, OWN_END = 40;
+/** Najdłuższa przerwa między drogami, które na mapie się nie stykają, i jej koszt. */
+const MAX_GAP = 80, /** Dwa ślepe końce naprzeciw siebie to zwykle jedna droga z przerwą. */ MAX_LINK = 150, GAP_RATE = 5, NET = 100;
+const UNPAVED = new Set(['unpaved', 'compacted', 'gravel', 'fine_gravel', 'pebblestone', 'ground', 'dirt', 'earth', 'grass', 'sand', 'mud']);
 const OPEN = new Set(['yes', 'permissive', 'designated', 'destination', 'official']);
 const tag = (t, k) => t[k] || '';
 // Najdokładniejszy znak ma pierwszeństwo: „motorcycle” przed ogólnym „access”.
@@ -69,14 +76,17 @@ const dedupe = list => list.filter((p, i) => !i || !samePos(list[i - 1], p));
  * (ustawa o lasach, art. 29), parku narodowym i rezerwacie. Bez niego trafiają do ostrzeżenia. Teren prywatny odpada zawsze.
  */
 export class TerrainRouter {
-  constructor(osm, legal = false, lanes = []) {
-    this.legal = legal; this.xs = []; this.ys = []; this.edges = []; this.adjacent = []; this.houses = new Map(); this.barriers = new Map();
+  /** own to linie przejechane przez użytkownika. */
+  constructor(osm, legal = false, lanes = [], own = []) {
+    this.net = new Map(); this.town = new Mask(); this.legal = legal; this.xs = []; this.ys = []; this.edges = []; this.adjacent = []; this.houses = new Map(); this.barriers = new Map();
     this.forest = new Mask(); this.swamp = new Mask(); this.park = new Mask();
     const all = osm.elements || [];
     let first = null; for (const e of all) { first = e.geometry?.[0] || e.center; if (first) break; }
     this.lat0 = first?.lat || 0; this.lon0 = first?.lon || 0; this.kx = Math.cos(rad(this.lat0)) * M;
     const pt = g => g ? [this.x(g.lon), this.y(g.lat)] : null;
     for (const e of all) if (e.center) { const p = pt(e.center); put(this.houses, cell(p[0], p[1]), p); }
+    // W dużym obszarze nie pobieramy budynków; zabudowę znamy wtedy z obrysów osiedli.
+    if (!this.houses.size) for (const e of all) if (e.tags?.landuse === 'residential') this.town.fill((e.members ? e.members.map(m => m.geometry).filter(Boolean) : e.geometry ? [e.geometry] : []).map(g => g.filter(Boolean).map(pt)));
     // Lasy najpierw, bo od nich zależy, czy droga jest otwarta dla motocykla.
     for (const e of all) {
       const t = e.tags; if (!t || !isArea(t) && !isProtected(t)) continue;
@@ -88,7 +98,7 @@ export class TerrainRouter {
     for (const e of all) {
       const t = e.tags; if (!t) continue;
       // Jezioro będące rezerwatem nadal jest przeszkodą, sama granica rezerwatu nie.
-      if (isArea(t) || isProtected(t) && !t.natural && !t.waterway) continue;
+      if (isArea(t) || t.landuse === 'residential' || isProtected(t) && !t.natural && !t.waterway) continue;
       // Duże jeziora i rzeki są relacją złożoną z wielu brzegów.
       if (e.members) { for (const m of e.members) if (m.geometry) wall(m.geometry.map(pt)); continue; }
       if (!e.geometry) continue;
@@ -106,46 +116,131 @@ export class TerrainRouter {
         if (id >= 0 && previous >= 0 && id !== previous) {
           const x1 = this.xs[previous], y1 = this.ys[previous], x2 = this.xs[id], y2 = this.ys[id], length = Math.hypot(x2 - x1, y2 - y1);
           let ban = refused; if (!ban && unsigned) { const c = this.closedLength(x1, y1, x2, y2); ban = c > 40 || c > length / 2; }
-          if (!(ban && legal)) {
-            const near = this.housesAlong(x1, y1, x2, y2, 35);
-            this.join({ a: against ? id : previous, b: against ? previous : id, length, cost: r * (length + 2 * Math.min(length, near * 60)), kind: terrain ? 'T' : 'R', oneway, built: near > 0, banned: ban });
-          }
+          const near = this.housesAlong(x1, y1, x2, y2, 35) || (this.town.has((x1 + x2) / 2, (y1 + y2) / 2) ? length / 60 : 0);
+          this.join({ a: against ? id : previous, b: against ? previous : id, length, cost: ban && legal ? length * (refused ? REFUSED_RATE : CLOSED_RATE) : r * (length + 2 * Math.min(length, near * 60)), kind: terrain ? 'T' : 'R', oneway, built: near > 0, banned: ban, green: (!ban || !legal) && (terrain || UNPAVED.has(t.surface)) });
         }
         previous = id;
       });
     }
     if (this.edges.length) for (const l of lanes) if (l.allowed || !legal) this.addLane(l);
-    this.known = this.edges.length;
+    if (this.edges.length) for (const line of own) this.addOwn(line);
+    this.addGaps(); this.edges = this.edges.filter(e => !e.gone);
     if (!legal) this.addForestShortcuts();
+    this.findParts();
   }
   x(lon) { return (lon - this.lon0) * this.kx; }
   y(lat) { return (lat - this.lat0) * M; }
   pos(x, y) { return pos(this.lat0 + y / M, this.lon0 + x / this.kx); }
   get isEmpty() { return !this.edges.length; }
   node(x, y) { this.xs.push(x); this.ys.push(y); this.adjacent.push([]); return this.xs.length - 1; }
-  join(e) { this.edges.push(e); this.adjacent[e.a].push(e); this.adjacent[e.b].push(e); }
+  /** Komórki siatki co NET metrów, przez które przechodzi prostokąt. */
+  cells(x1, y1, x2, y2, visit) { const a = Math.floor(Math.min(x1, x2) / NET), b = Math.floor(Math.max(x1, x2) / NET), c = Math.floor(Math.min(y1, y2) / NET), d = Math.floor(Math.max(y1, y2) / NET); for (let x = a; x <= b; x++) for (let y = c; y <= d; y++) visit(cellKey(x, y)); }
+  /** Drogi nie dalej niż reach, od najbliższej: [{e, t, x, y, d}]. */
+  roadsNear(px, py, reach) {
+    const seen = new Set(), out = [];
+    this.cells(px - reach, py - reach, px + reach, py + reach, k => { for (const e of this.net.get(k) || []) if (!e.gone && !seen.has(e)) { seen.add(e); const n = this.nearest(e, px, py); if (n.d <= reach) out.push({ e, ...n }); } });
+    return out.sort((a, b) => a.d - b.d);
+  }
+  join(e) { if (e.kind !== 'X') this.cells(this.xs[e.a], this.ys[e.a], this.xs[e.b], this.ys[e.b], k => put(this.net, k, e)); this.edges.push(e); this.adjacent[e.a].push(e); this.adjacent[e.b].push(e); }
   nearest(e, px, py) {
     const ax = this.xs[e.a], ay = this.ys[e.a], dx = this.xs[e.b] - ax, dy = this.ys[e.b] - ay, t = e.length === 0 ? 0 : clamp(((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy), 0, 1), x = ax + t * dx, y = ay + t * dy;
     return { t, x, y, d: Math.hypot(x - px, y - py) };
   }
   /** Droga ekipy jest najtańsza, więc planer wybiera ją domyślnie. */
-  addLane(lane) {
-    const known = this.edges.length, ids = everyMeters(lane.points, 15).map(p => this.node(this.x(p.lon), this.y(p.lat)));
+  addLane(lane) { this.addLine(everyMeters(lane.points, 15).map(p => [this.x(p.lon), this.y(p.lat)]), LANE_RATE, LANE_END, { allowed: lane.allowed }); }
+  addLine(line, rate, reach, { allowed = false, own = false }) {
+    const old = new Set(), ids = line.map(p => this.node(p[0], p[1])), ends = ids.map((id, i) => this.roadsNear(this.xs[id], this.ys[id], i === 0 || i === ids.length - 1 ? reach : 12).filter(n => !old.has(n.e)));
     for (const [a, b] of pairs(ids)) {
-      const x1 = this.xs[a], y1 = this.ys[a], x2 = this.xs[b], y2 = this.ys[b], length = Math.hypot(x2 - x1, y2 - y1);
-      this.join({ a, b, length, cost: length * LANE_RATE, kind: 'T', oneway: false, built: this.housesAlong(x1, y1, x2, y2, 35) > 0, banned: !lane.allowed && this.closedLength(x1, y1, x2, y2) > length / 2 });
+      const x1 = this.xs[a], y1 = this.ys[a], x2 = this.xs[b], y2 = this.ys[b], length = Math.hypot(x2 - x1, y2 - y1), banned = !allowed && this.closedLength(x1, y1, x2, y2) > length / 2;
+      if (length) this.join({ a, b, length, cost: length * rate, kind: 'T', oneway: false, built: this.housesAlong(x1, y1, x2, y2, 35) > 0, banned, own, green: true });
     }
-    ids.forEach((id, i) => this.link(id, known, i === 0 || i === ids.length - 1 ? LANE_END : 12));
+    ids.forEach((id, i) => this.link(id, ends[i], CROSS_RATE));
   }
-  link(id, known, reach) {
-    const px = this.xs[id], py = this.ys[id], { xs, ys } = this; let best = null, on = null;
-    for (let i = 0; i < known; i++) {
-      const e = this.edges[i]; if (Math.min(xs[e.a], xs[e.b]) - reach > px || Math.max(xs[e.a], xs[e.b]) + reach < px || Math.min(ys[e.a], ys[e.b]) - reach > py || Math.max(ys[e.a], ys[e.b]) + reach < py) continue;
-      const n = this.nearest(e, px, py); if (n.d <= reach && (!best || n.d < best.d) && !this.crosses(px, py, n.x, n.y)) { best = n; on = e; }
+  /**
+   * Przejechany odcinek. Tam, gdzie biegnie znaną drogą, tylko ją wyróżnia, bo dwie równoległe linie
+   * z drgań GPS psułyby trasę; resztę dodaje jako nową drogę i łączy z siecią.
+   */
+  addOwn(points) {
+    const line = everyMeters(points, 15).map(p => [this.x(p.lon), this.y(p.lat)]), hits = new Map(); if (line.length < 2) return;
+    const on = line.map((p, i) => {
+      const a = line[Math.max(0, i - 1)], b = line[Math.min(line.length - 1, i + 1)], dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy) || 1;
+      const n = this.roadsNear(p[0], p[1], OWN_NEAR).find(({ e }) => Math.abs((this.xs[e.b] - this.xs[e.a]) * dx + (this.ys[e.b] - this.ys[e.a]) * dy) >= .7 * e.length * l);
+      if (n) hits.set(n.e, (hits.get(n.e) || 0) + 1); return !!n;
+    });
+    for (const [e, count] of hits) if (!e.own && count * 15 >= e.length * .6) { e.own = true; if (e.kind === 'T') { e.green = true; e.cost = Math.min(e.cost, e.length * OWN_RATE); } }
+    for (let i = 0; i < line.length; i++) if (!on[i]) {
+      let j = i; while (j + 1 < line.length && !on[j + 1]) j++;
+      const run = line.slice(Math.max(0, i - 1), j + 2); if (pairs(run).reduce((s, [a, b]) => s + Math.hypot(b[0] - a[0], b[1] - a[1]), 0) >= 30) this.addLine(run, OWN_RATE, OWN_END, { own: true });
+      i = j;
     }
-    if (!best) return;
-    const n = this.node(best.x, best.y), e = on, t = best.t, part = (a, b, k) => this.join({ ...e, a, b, length: e.length * k, cost: e.cost * k });
-    part(e.a, n, t); part(n, e.b, 1 - t); this.join({ a: n, b: id, length: best.d, cost: best.d * CROSS_RATE, kind: 'X', oneway: false, built: false, banned: false });
+  }
+  /** Łączy węzeł z najbliższą drogą z listy, o ile po drodze nie ma wody, torów ani płotu. */
+  link(id, roads, rate) {
+    const px = this.xs[id], py = this.ys[id], n = roads.find(n => !this.crosses(px, py, n.x, n.y)); if (!n) return;
+    const { e, t } = n, at = t <= 0 ? e.a : t >= 1 ? e.b : this.node(n.x, n.y), part = (a, b, k) => this.join({ ...e, a, b, length: e.length * k, cost: e.cost * k, gone: false });
+    if (at !== e.a && at !== e.b && !e.gone) { this.drop(e); part(e.a, at, t); part(at, e.b, 1 - t); }
+    else if (at !== e.a && at !== e.b) return this.link(id, this.roadsNear(px, py, n.d + 1), rate);
+    this.join({ a: at, b: id, length: n.d, cost: n.d * rate, kind: 'X', oneway: false, built: false, banned: this.closedLength(px, py, n.x, n.y) > n.d / 2 });
+  }
+  /** Podzielona droga znika, a zostają jej dwie części. */
+  drop(e) { e.gone = true; for (const n of [e.a, e.b]) this.adjacent[n] = this.adjacent[n].filter(x => x !== e); }
+  /** Ślepe końce dróg, które w terenie łączą się przez skraj pola, a na mapie dzieli je kilkadziesiąt metrów. */
+  addGaps() {
+    const ends = []; this.adjacent.forEach((a, i) => { if (a.length === 1 && a[0].kind !== 'X') ends.push(i); });
+    for (const id of ends) {
+      const px = this.xs[id], py = this.ys[id]; if (this.forest.has(px, py) || this.park.has(px, py)) continue;
+      const close = this.reached(id, 300), n = this.roadsNear(px, py, MAX_LINK).find(({ e, t, x, y, d }) => (d <= MAX_GAP || (t <= 0 || t >= 1) && this.adjacent[t <= 0 ? e.a : e.b].length === 1) && !close.has(e.a) && !close.has(e.b) && !this.crosses(px, py, x, y) && !this.closedLength(px, py, x, y) && !this.housesAlong(px, py, x, y, 15));
+      if (n) this.link(id, [n], GAP_RATE);
+    }
+  }
+  /** Węzły, do których da się dojechać drogami w promieniu limit metrów. */
+  reached(id, limit) {
+    const dist = new Map([[id, 0]]), queue = new Heap(); queue.push(0, id);
+    while (queue.size) { const [d, n] = queue.pop(); if (d > dist.get(n)) continue; for (const e of this.adjacent[n]) { const m = e.a === n ? e.b : e.a, k = d + e.length; if (k <= limit && k < (dist.get(m) ?? Infinity)) { dist.set(m, k); queue.push(k, m); } } }
+    return dist;
+  }
+  /** Numeruje oddzielne kawałki sieci, żeby start obok urwanej drogi nie zablokował całej trasy. */
+  findParts() {
+    this.part = new Int32Array(this.xs.length).fill(-1); let count = 0;
+    for (let i = 0; i < this.part.length; i++) if (this.part[i] < 0) { const todo = [i]; this.part[i] = count; while (todo.length) for (const e of this.adjacent[todo.pop()]) for (const m of [e.a, e.b]) if (this.part[m] < 0) { this.part[m] = count; todo.push(m); } count++; }
+  }
+  /**
+   * Przykleja kreskę do dróg: najpierw zielonych i przejechanych, potem pozostałych. Tam, gdzie w zasięgu palca nie ma
+   * żadnej, kreska zostaje bez zmian. Wybiera ciąg dróg najlepiej pasujący do całej kreski, a nie najbliższą drogę w każdym punkcie.
+   */
+  snap(stroke, reach) {
+    const shape = new RouteGeometry(stroke), step = clamp(reach / 2, 12, 60), n = Math.max(1, Math.ceil(shape.total / step)); if (shape.total < 5) return stroke;
+    const gap = shape.total / n, limit = gap * 2 + reach * 2 + 50, layers = [];
+    for (let i = 0; i <= n; i++) {
+      const p = shape.at(gap * i), x = this.x(p.lon), y = this.y(p.lat);
+      const roads = this.roadsNear(x, y, reach).map(c => ({ ...c, fit: c.d + (c.e.green ? 0 : reach * .35) + (this.legal && c.e.banned && !c.e.own ? reach * .2 : 0) })).sort((a, b) => a.fit - b.fit).slice(0, 8);
+      const layer = [...roads, { e: null, x, y, fit: reach * 1.1 }].map(c => ({ ...c, cost: Infinity, from: null, path: null })), before = layers[i - 1];
+      if (!before) for (const c of layer) c.cost = c.fit;
+      else for (const b of before) {
+        const paths = b.e && this.pathsFrom(b, limit);
+        for (const c of layer) {
+          let extra, path = null;
+          if (!b.e || !c.e) extra = !b.e && !c.e ? 0 : reach * .6;
+          else {
+            let length = Infinity;
+            if (b.e === c.e) length = Math.abs(b.t - c.t) * b.e.length;
+            for (const [node, rest] of [[c.e.a, c.e.length * c.t], [c.e.b, c.e.length * (1 - c.t)]]) { const d = paths.dist.get(node); if (d != null && d + rest < length) { length = d + rest; path = [paths, node]; } }
+            if (length > limit) continue; extra = Math.abs(length - gap);
+          }
+          const cost = b.cost + extra + c.fit; if (cost < c.cost) { c.cost = cost; c.from = b; c.path = path; }
+        }
+      }
+      layers.push(layer);
+    }
+    let best = layers[n].reduce((a, b) => b.cost < a.cost ? b : a), on = 0; const out = [];
+    for (let c = best; c; c = c.from) { if (c.e) on++; out.push([c.x, c.y]); if (c.path) for (let [{ prev }, node] = c.path; node != null; node = prev.get(node)) out.push([this.xs[node], this.ys[node]]); }
+    if (!on) return stroke;
+    return simplify(tidy(out.reverse()).map(p => this.pos(p[0], p[1])), 1);
+  }
+  pathsFrom({ e, t }, limit) {
+    const dist = new Map(), prev = new Map(), queue = new Heap(), seed = (n, d) => { if (d <= limit && d < (dist.get(n) ?? Infinity)) { dist.set(n, d); prev.set(n, null); queue.push(d, n); } }; seed(e.a, e.length * t); seed(e.b, e.length * (1 - t));
+    while (queue.size) { const [d, n] = queue.pop(); if (d > dist.get(n)) continue; for (const f of this.adjacent[n]) { if (f.kind === 'X' && f.length > 15) continue; const m = f.a === n ? f.b : f.a, k = d + f.length; if (k <= limit && k < (dist.get(m) ?? Infinity)) { dist.set(m, k); prev.set(m, n); queue.push(k, m); } } }
+    return { dist, prev };
   }
   /** Przejazdy między drzewami, łączące drogi leśne, które na mapie się nie spotykają. */
   addForestShortcuts() {
@@ -175,25 +270,24 @@ export class TerrainRouter {
     }
     const end = this.route(last, to, lastCross, false); if (!end) return null; legs.push(end);
     const sum = k => legs.reduce((s, l) => s + l[k], 0);
-    return summary({ points: dedupe(legs.flatMap(l => l.points)), lengthM: sum('lengthM'), terrainM: sum('terrainM'), offMapM: sum('offMapM'), builtUpM: sum('builtUpM'), crossesBarrier: legs.some(l => l.crossesBarrier), bannedM: sum('bannedM') });
+    return summary({ points: dedupe(legs.flatMap(l => l.points)), lengthM: sum('lengthM'), terrainM: sum('terrainM'), offMapM: sum('offMapM'), builtUpM: sum('builtUpM'), crossesBarrier: legs.some(l => l.crossesBarrier), bannedM: sum('bannedM'), ownM: sum('ownM'), closed: legs.flatMap(l => l.closed) });
   }
   /** Odcinek narysowany przez kierowcę: przebieg zostaje bez zmian, mapa służy tylko do opisu i ostrzeżeń. */
   drawn(stroke) {
-    const path = everyMeters(stroke, 10).map(p => [this.x(p.lon), this.y(p.lat)]), X = path.map(p => p[0]), Y = path.map(p => p[1]), { xs, ys } = this;
-    const x0 = Math.min(...X) - ON_ROAD, x1 = Math.max(...X) + ON_ROAD, y0 = Math.min(...Y) - ON_ROAD, y1 = Math.max(...Y) + ON_ROAD;
-    const near = this.edges.filter(e => e.kind !== 'X' && Math.max(xs[e.a], xs[e.b]) >= x0 && Math.min(xs[e.a], xs[e.b]) <= x1 && Math.max(ys[e.a], ys[e.b]) >= y0 && Math.min(ys[e.a], ys[e.b]) <= y1);
-    const r = { points: stroke, lengthM: 0, terrainM: 0, offMapM: 0, builtUpM: 0, crossesBarrier: false, bannedM: 0 };
+    const path = everyMeters(stroke, 10).map(p => [this.x(p.lon), this.y(p.lat)]);
+    const r = { points: stroke, lengthM: 0, terrainM: 0, offMapM: 0, builtUpM: 0, crossesBarrier: false, bannedM: 0, ownM: 0, closed: [] };
+    const ban = (a, b, l) => { r.bannedM += l; this.mark(r.closed, a, b); };
     for (const [a, b] of pairs(path)) {
       const l = Math.hypot(b[0] - a[0], b[1] - a[1]), mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2; r.lengthM += l;
-      let road = null, d = ON_ROAD; for (const e of near) { const n = this.nearest(e, mx, my).d; if (n <= d) { d = n; road = e; } }
-      if (road) { if (road.kind === 'T') r.terrainM += l; if (road.built) r.builtUpM += l; if (road.banned) r.bannedM += l; }
-      else { r.offMapM += l; r.bannedM += this.closedLength(a[0], a[1], b[0], b[1]); if (this.crosses(a[0], a[1], b[0], b[1]) || this.swamp.has(mx, my)) r.crossesBarrier = true; }
+      const road = this.roadsNear(mx, my, ON_ROAD)[0]?.e;
+      if (road) { if (road.kind === 'T') r.terrainM += l; if (road.built) r.builtUpM += l; if (road.banned) road.own ? r.ownM += l : ban(a, b, l); }
+      else { r.offMapM += l; const shut = this.closedLength(a[0], a[1], b[0], b[1]); if (shut) ban(a, b, shut); if (this.crosses(a[0], a[1], b[0], b[1]) || this.swamp.has(mx, my)) r.crossesBarrier = true; }
     }
     return r;
   }
   /** Czy punkt leży na drodze połączonej z resztą sieci. */
   onNetwork(px, py) {
-    return this.edges.filter(e => this.nearest(e, px, py).d <= ON_ROAD).some(start => {
+    return this.roadsNear(px, py, ON_ROAD).some(({ e: start }) => {
       const seen = new Set([start.a]), todo = [start.a]; let length = 0;
       for (let i = 0; i < todo.length && length < CONNECTED; i++) for (const e of this.adjacent[todo[i]]) if (e.kind !== 'X') { length += e.length / 2; for (const n of [e.a, e.b]) if (!seen.has(n)) { seen.add(n); todo.push(n); } }
       return length >= CONNECTED;
@@ -225,14 +319,15 @@ export class TerrainRouter {
       }
     }
     if (best === Infinity) return null;
-    if (!bestEnd) return summary({ points: [from, to], lengthM: straight, terrainM: 0, offMapM: straight, builtUpM: 0, crossesBarrier: direct[1], bannedM: this.closedLength(sx, sy, tx, ty) });
-    const end = bestEnd, points = [], r = { lengthM: 0, terrainM: 0, offMapM: 0, builtUpM: 0, bannedM: 0 }; let start;
-    const count = (e, share) => { const l = e.length * share; r.lengthM += l; if (e.kind === 'T') r.terrainM += l; if (e.kind === 'X') r.offMapM += l; if (e.built) r.builtUpM += l; if (e.banned) r.bannedM += l; };
-    if (bestNode < 0) { start = bestStart; count(start.edge, Math.abs(end.t - start.t)); points.push(this.pos(start.x, start.y)); }
+    if (!bestEnd) return summary({ points: [from, to], lengthM: straight, terrainM: 0, offMapM: straight, builtUpM: 0, crossesBarrier: direct[1], bannedM: this.closedLength(sx, sy, tx, ty), ownM: 0, closed: [] });
+    const end = bestEnd, points = [], r = { lengthM: 0, terrainM: 0, offMapM: 0, builtUpM: 0, bannedM: 0, ownM: 0, closed: [] }; let start;
+    const count = (e, share) => { const l = e.length * share; r.lengthM += l; if (e.kind === 'T') r.terrainM += l; if (e.kind === 'X') r.offMapM += l; if (e.built) r.builtUpM += l; if (e.banned) e.own ? r.ownM += l : r.bannedM += l; }, shut = (e, a, b) => { if (e.banned && !e.own) this.mark(r.closed, a, b); }, at = n => [this.xs[n], this.ys[n]];
+    if (bestNode < 0) { start = bestStart; count(start.edge, Math.abs(end.t - start.t)); shut(start.edge, [start.x, start.y], [end.x, end.y]); points.push(this.pos(start.x, start.y)); }
     else {
       const chain = []; let node = bestNode;
-      for (;;) { chain.push(node); const e = via[node]; if (!e) break; count(e, 1); node = e.a === node ? e.b : e.a; }
+      for (;;) { chain.push(node); const e = via[node]; if (!e) break; count(e, 1); shut(e, at(e.a), at(e.b)); node = e.a === node ? e.b : e.a; }
       start = origin[bestNode]; count(start.edge, node === start.edge.b ? 1 - start.t : start.t); count(end.edge, bestNode === end.edge.a ? end.t : 1 - end.t);
+      shut(start.edge, [start.x, start.y], at(node)); shut(end.edge, at(bestNode), [end.x, end.y]);
       points.push(this.pos(start.x, start.y)); for (const i of chain.reverse()) points.push(this.pos(this.xs[i], this.ys[i]));
     }
     points.push(this.pos(end.x, end.y));
@@ -240,17 +335,21 @@ export class TerrainRouter {
     r.lengthM += off; r.offMapM += off; r.bannedM += this.closedLength(sx, sy, start.x, start.y) + this.closedLength(end.x, end.y, tx, ty);
     return summary({ ...r, points: dedupe([from, ...points, to]), crossesBarrier: start.barrier || end.barrier });
   }
+  /** Odcinki do zaznaczenia na czerwono; sąsiednie skleja w jedną linię. */
+  mark(list, a, b) { const p = this.pos(a[0], a[1]), q = this.pos(b[0], b[1]), last = list[list.length - 1]; if (last && samePos(last[last.length - 1], p)) last.push(q); else if (last && samePos(last[last.length - 1], q)) last.push(p); else list.push([p, q]); }
   /** Miejsca, w których można wjechać na sieć dróg z punktu poza nią. */
   access(px, py, cross) {
     const out = [];
     for (const edge of this.edges) { const n = this.nearest(edge, px, py); if (n.d <= MAX_OFF_MAP) out.push({ edge, x: n.x, y: n.y, t: n.t, distance: n.d }); }
-    return out.sort((a, b) => a.distance - b.distance).slice(0, cross ? 400 : 60).map(a => { const [cost, barrier] = this.offMap(px, py, a.x, a.y, cross); return { ...a, cost, barrier }; });
+    // Najbliższe drogi oraz kilka z każdego oddzielnego kawałka sieci; same najbliższe mogą należeć do jednej urwanej drogi.
+    const each = new Map(), near = cross ? 400 : 60;
+    return out.sort((a, b) => a.distance - b.distance).filter((a, i) => { const part = this.part[a.edge.a], k = each.get(part) || 0; each.set(part, k + 1); return i < near || k < 3 && each.size <= 60; }).map(a => { const [cost, barrier] = this.offMap(px, py, a.x, a.y, cross); return { ...a, cost, barrier }; });
   }
   /** Koszt jazdy na przełaj i to, czy trafia na wodę, bagno, tory, płot lub skarpę. */
   offMap(x1, y1, x2, y2, cross) {
     const path = this.samples(x1, y1, x2, y2), blocked = this.crosses(x1, y1, x2, y2) || path.some(([x, y]) => this.swamp.has(x, y));
     // Poza lasem to zwykle pole uprawne. Domy tuż przy samym punkcie pomijamy, bo cel może stać na posesji.
-    const ground = path.reduce((s, [x, y]) => s + (!this.forest.has(x, y) ? cross ? CROSS_RATE : 8 : !this.legal ? FOREST_RATE : cross ? 6 : 20), 0) / path.length;
+    const ground = path.reduce((s, [x, y]) => s + (!this.forest.has(x, y) ? cross ? CROSS_RATE : this.legal ? FIELD_RATE : 8 : !this.legal ? FOREST_RATE : cross ? 6 : CLOSED_CROSS), 0) / path.length;
     return [Math.hypot(x2 - x1, y2 - y1) * ground + this.housesAlong(x1, y1, x2, y2, 30, h => Math.hypot(h[0] - x1, h[1] - y1) > 60) * 4000 + (blocked ? 20000 : 0), blocked];
   }
   housesAlong(x1, y1, x2, y2, radius, counts) {
@@ -273,37 +372,88 @@ export class TerrainRouter {
 }
 const summary = r => ({ ...r, terrainShare: r.lengthM > 0 ? clamp(Math.trunc(r.terrainM * 100 / r.lengthM), 0, 100) : 0 });
 
+/** Usuwa powtórzenia i wypady tam i z powrotem o długości jednego odcinka. */
+function tidy(line) {
+  const out = [], same = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) < .5;
+  for (const p of line) { if (out.length && same(out[out.length - 1], p)) continue; if (out.length > 1 && same(out[out.length - 2], p)) { out.pop(); continue; } out.push(p); }
+  return out;
+}
+
 // --- warstwa dróg na mapie ---
-/** Null oznacza drogę, której nie zaznaczamy: zakaz, teren prywatny albo zwykła ścieżka. */
+/**
+ * ALLOWED: zgoda w mapie albo publiczna droga gruntowa, OPEN: polna droga bez znanego zakazu, GUESS: szacunek, czyli ścieżka, dojazd
+ * gruntowy albo przerwa między drogami, LOCAL: zwykła droga lokalna, która łączy pozostałe. Null oznacza drogę, której nie zaznaczamy: zakaz albo teren prywatny.
+ */
 export function roadKind(t) {
   switch (t.highway) { case 'motorway': case 'trunk': return 'HIGHWAY'; case 'primary': return 'PRIMARY'; case 'secondary': return 'SECONDARY'; }
   const s = sign(t);
   // „destination” to tylko dojazd do posesji, więc nie jest zgodą na przejazd.
   if (rate(t) == null || banned(t) || s === 'destination') return null;
-  return s != null || !dirt(t) ? 'ALLOWED' : t.highway === 'track' ? 'OPEN' : null;
+  if (dirt(t)) return s != null ? 'ALLOWED' : t.highway === 'track' ? 'OPEN' : 'GUESS';
+  return !UNPAVED.has(t.surface) ? 'LOCAL' : t.highway === 'service' && s == null ? 'GUESS' : 'ALLOWED';
 }
 const TOWNS = { city: 'CITY', town: 'TOWN', village: 'VILLAGE', hamlet: 'HAMLET' };
 export function parseRoads(elements, center, now = Date.now()) {
   const kx = 111195 * Math.cos(rad(center.lat)), X = p => (p.lon - center.lon) * kx, Y = p => (p.lat - center.lat) * 111195, len = (a, b) => Math.hypot(X(b) - X(a), Y(b) - Y(a));
-  // W lesie bez zgody nie wolno, a w parku i rezerwacie zakazany jest wjazd poza wyznaczone drogi.
-  const closed = new Mask(), lines = [], names = [];
-  for (const e of elements) if (e.tags && !e.tags.highway) { const rings = e.members ? e.members.map(m => m.geometry).filter(Boolean) : e.geometry ? [e.geometry] : []; closed.fill(rings.map(g => g.filter(Boolean).map(p => [X(p), Y(p)]))); }
+  // W lesie bez zgody nie wolno (FOREST), a w parku i rezerwacie zakazany jest wjazd poza wyznaczone drogi, więc ich nie zaznaczamy.
+  const forest = new Mask(), park = new Mask(), lines = [], names = [], walls = [], shared = new Set(), ways = [], key = p => `${p.lat},${p.lon}`;
+  for (const e of elements) {
+    const t = e.tags; if (!t) { if (e.lat != null) shared.add(key(e)); continue; } if (t.highway || e.lat != null) continue;
+    const rings = (e.members ? e.members.map(m => m.geometry) : [e.geometry]).filter(Boolean);
+    if (t.waterway || t.railway || t.natural === 'water') { for (const g of rings) for (const [a, b] of pairs(g)) if (a && b) walls.push([a, b]); }
+    else (isProtected(t) ? park : forest).fill(rings.map(g => g.filter(Boolean).map(p => [X(p), Y(p)])));
+  }
   for (const e of elements) {
     const t = e.tags; if (!t) continue;
     if (e.lat != null) { const kind = TOWNS[tag(t, 'place').toLowerCase()]; if (kind) names.push({ kind, name: tag(t, 'name').slice(0, 60), pos: pos(e.lat, e.lon) }); continue; }
-    const kind = roadKind(t); if (!kind || !e.geometry) continue;
-    let part = [];
-    // Okruchy na skraju lasu tylko zaśmiecałyby mapę.
-    const flush = () => { if (part.length > 1 && (kind !== 'OPEN' || pairs(part).reduce((s, [a, b]) => s + len(a, b), 0) >= 40)) lines.push({ kind, points: simplify(part) }); part = []; };
+    if (!t.highway || !e.geometry) continue;
+    const kind = roadKind(t), soft = kind && kind !== 'ALLOWED' && dirt(t), parts = []; let part = null; ways.push({ g: e.geometry, kind, dirt: dirt(t) });
+    if (!kind) continue;
     for (const [a, b] of pairs(e.geometry)) {
-      if (!a || !b) { flush(); continue; }
+      if (!a || !b) { part = null; continue; }
       // Długi odcinek dzielimy, żeby zieleń kończyła się na skraju lasu.
-      const n = kind === 'OPEN' ? Math.max(1, Math.trunc(len(a, b) / 20)) : 1, at = t => pos(a.lat + (b.lat - a.lat) * t, a.lon + (b.lon - a.lon) * t);
-      for (let i = 0; i < n; i++) { const mid = at((i + .5) / n); if (kind === 'OPEN' && closed.has(X(mid), Y(mid))) flush(); else { if (!part.length) part.push(at(i / n)); part.push(at((i + 1) / n)); } }
+      const n = soft ? Math.max(1, Math.trunc(len(a, b) / 20)) : 1, at = t => pos(a.lat + (b.lat - a.lat) * t, a.lon + (b.lon - a.lon) * t);
+      for (let i = 0; i < n; i++) {
+        const mid = at((i + .5) / n), x = X(mid), y = Y(mid), now = !soft ? kind : park.has(x, y) ? null : forest.has(x, y) ? 'FOREST' : kind;
+        if (!now) { part = null; continue; }
+        if (part?.kind !== now) parts.push(part = { kind: now, points: [at(i / n)] });
+        part.points.push(at((i + 1) / n));
+      }
     }
-    flush();
+    // Okruchy zieleni między drzewami tylko zaśmiecałyby mapę.
+    const wooded = parts.some(p => p.kind === 'FOREST');
+    for (const p of parts) lines.push({ kind: wooded && pairs(p.points).reduce((s, [a, b]) => s + len(a, b), 0) < 40 ? 'FOREST' : p.kind, points: simplify(p.points) });
   }
+  for (const points of roadGaps(ways, shared, walls, (x, y) => forest.has(x, y) || park.has(x, y), X, Y)) lines.push({ kind: 'GUESS', points });
   return { at: now, lines, names };
+}
+/** Prawdopodobne połączenia: ślepy koniec drogi i najbliższa inna droga, bez lasu, wody i torów po drodze. Te same odległości co w planerze. */
+function roadGaps(ways, shared, walls, closed, X, Y) {
+  const P = p => [X(p), Y(p)], key = p => `${p.lat},${p.lon}`, count = new Map(), next = new Map(), grid = new Map(), out = [], made = new Set(), cell = v => Math.floor(v / MAX_LINK);
+  const touch = (a, b, d) => { if (!next.has(a)) next.set(a, []); next.get(a).push([b, d]); };
+  for (const { g, kind } of ways) {
+    g.forEach((p, i) => { if (p) count.set(key(p), (count.get(key(p)) || 0) + (i > 0) + (i < g.length - 1)); });
+    if (kind) for (const [a, b] of pairs(g)) {
+      if (!a || !b) continue; const p = P(a), q = P(b), s = { a, b, p, q, ka: key(a), kb: key(b) }, d = Math.hypot(q[0] - p[0], q[1] - p[1]); touch(s.ka, s.kb, d); touch(s.kb, s.ka, d);
+      for (let x = cell(Math.min(p[0], q[0])); x <= cell(Math.max(p[0], q[0])); x++) for (let y = cell(Math.min(p[1], q[1])); y <= cell(Math.max(p[1], q[1])); y++) { const k = x + ':' + y; if (!grid.has(k)) grid.set(k, []); grid.get(k).push(s); }
+    }
+  }
+  const dead = k => count.get(k) === 1 && !shared.has(k), side = (a, b, c) => Math.sign((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]));
+  const wall = walls.map(([a, b]) => [P(a), P(b)]), cut = (a, b) => wall.some(([c, d]) => side(a, b, c) !== side(a, b, d) && side(c, d, a) !== side(c, d, b));
+  for (const { g, kind, dirt } of ways) if (kind && dirt) for (const end of [g[0], g[g.length - 1]]) {
+    if (!end || !dead(key(end))) continue; const e = P(end), k = key(end); if (closed(...e)) continue;
+    const near = new Map([[k, 0]]), todo = [k]; while (todo.length) { const n = todo.pop(), d = near.get(n); for (const [m, l] of next.get(n) || []) if (d + l <= 300 && d + l < (near.get(m) ?? Infinity)) { near.set(m, d + l); todo.push(m); } }
+    const found = [];
+    for (let x = -1; x <= 1; x++) for (let y = -1; y <= 1; y++) for (const s of grid.get((cell(e[0]) + x) + ':' + (cell(e[1]) + y)) || []) {
+      if (near.has(s.ka) || near.has(s.kb)) continue;
+      const dx = s.q[0] - s.p[0], dy = s.q[1] - s.p[1], t = clamp(((e[0] - s.p[0]) * dx + (e[1] - s.p[1]) * dy) / (dx * dx + dy * dy || 1), 0, 1), to = [s.p[0] + t * dx, s.p[1] + t * dy], d = Math.hypot(to[0] - e[0], to[1] - e[1]), at = t === 0 ? s.ka : t === 1 ? s.kb : null;
+      if (d <= MAX_GAP || d <= MAX_LINK && at && dead(at)) found.push({ d, to, at, p: at === s.ka ? s.a : at === s.kb ? s.b : pos(s.a.lat + (s.b.lat - s.a.lat) * t, s.a.lon + (s.b.lon - s.a.lon) * t) });
+    }
+    const best = found.sort((a, b) => a.d - b.d).find(f => !cut(e, f.to) && ![0, .25, .5, .75, 1].some(t => closed(e[0] + (f.to[0] - e[0]) * t, e[1] + (f.to[1] - e[1]) * t)));
+    if (!best || best.at && made.has(best.at + k)) continue;
+    if (best.at) made.add(k + best.at); if (best.d > 1) out.push([pos(end.lat, end.lon), pos(best.p.lat, best.p.lon)]);
+  }
+  return out;
 }
 /** Usuwa punkty, które odsuwają linię o mniej niż tolerance metrów. */
 export function simplify(p, tolerance = 3) {

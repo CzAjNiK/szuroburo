@@ -1,6 +1,6 @@
 // Ekran „Rejestruj trasę”: mapa, nagrywanie i nawigacja. Odpowiedniki: RouteScreen.kt i RouteScreen2.kt
 import { html, useState, useEffect, useMemo, useBack, useAsync, Icon, Btn, IconBtn, MapButton, Field, Chip, Progress, Radio, Select, Switch, Dialog, Confirm, Sheet, PlaceBadge, EmptyState, Clock, pickFile, openLink } from './ui.js';
-import { RouteMap, DrawLayer, roadsUrl } from './map.js';
+import { RouteMap, DrawLayer, Compass, roadsUrl } from './map.js';
 import { ride, PIN_RADIUS } from './ride.js';
 import { gps, wake } from './sensors.js';
 import { crew, LOADING } from './crew.js';
@@ -17,15 +17,17 @@ export const rideTime = ms => { const s = Math.floor(ms / 1000), two = v => Stri
 const Elapsed = () => html`<${Clock} value=${() => ride.elapsed} format=${rideTime}/>`;
 const speed = () => ride.fix ? speedValue(ride.fix.speed || 0) : '–';
 
+/** Droga i szacowany czas do celu. */
+const goalText = () => { const left = ride.toGoal, min = ride.minutesLeft; return left == null ? '' : `Do celu ${distanceLabel(left)}${min ? ` • ok. ${min < 60 ? `${min} min` : `${Math.floor(min / 60)} h ${min % 60} min`}` : ''}`; };
 /** Główny komunikat nawigacji. */
 function navMessage() {
   const { nav, navStatus: s, heading } = ride; if (!s) return { icon: 'center', arrow: 0, title: 'Czekam na GPS', detail: routeLabel(nav.record) };
   const arrow = angleDifference(heading ?? 0, s.targetBearing);
-  if (s.phase === NavPhase.APPROACH) return { icon: 'navigation', arrow, title: `Do trasy ${distanceLabel(s.targetDistance)}`, detail: 'W linii prostej • wybierz przejezdną drogę' };
-  if (s.phase === NavPhase.OFF_ROUTE) return { icon: 'navigation', arrow, title: `Poza trasą • ${distanceLabel(s.targetDistance)}`, detail: 'Strzałka wskazuje powrót na ślad', warning: true };
+  if (s.phase === NavPhase.APPROACH) return { icon: 'navigation', arrow, title: `Do trasy ${distanceLabel(s.targetDistance)}`, detail: `W linii prostej • ${goalText()}` };
+  if (s.phase === NavPhase.OFF_ROUTE) return { icon: 'navigation', arrow, title: `Poza trasą • ${distanceLabel(s.targetDistance)}`, detail: `Strzałka wskazuje powrót • ${goalText()}`, warning: true };
   if (s.phase === NavPhase.FINISHED) return { icon: 'flag', arrow: 0, title: 'Koniec trasy', detail: routeLabel(nav.record) };
   const turn = s.turnDistance <= 500 ? s.turn : null;
-  return { icon: 'navigation', arrow: turn?.angle ?? 0, title: turn ? `${turnLabel(turn.angle)} za ${distanceLabel(s.turnDistance)}` : 'Jedź śladem', detail: `Do końca ${distanceLabel(s.remaining)}` };
+  return { icon: 'navigation', arrow: turn?.angle ?? 0, title: turn ? `${turnLabel(turn.angle)} za ${distanceLabel(s.turnDistance)}` : 'Jedź śladem', detail: goalText() };
 }
 function pinMessage() {
   const { pin, fix, heading } = ride; if (!fix) return { icon: 'center', arrow: 0, title: 'Czekam na GPS', detail: pin.name };
@@ -50,21 +52,22 @@ const RecordingStats = ({ onRoutes }) => html`<div class="row"><i class=${`dot $
   ${!ride.guided && html`<div class="stats"><${Stat} value=${distanceValue(ride.trailDistance / 1000)} label=${distanceUnit()}/><${Stat} value=${html`<${Elapsed}/>`} label="czas"/><${Stat} value=${speed()} label=${speedUnit()}/></div>`}`;
 /** Jedyny pasek na pełnym ekranie: prędkość, droga do końca i nagrywanie. */
 function FullscreenBar() {
-  const left = ride.nav ? ride.navStatus?.remaining ?? ride.nav.navigator.geometry.total : ride.pin && ride.fix ? distanceMeters(ride.fix.pos, ride.pin.pos) : null;
-  return html`<div class="fullbar row"><b class="huge">${speed()}</b><span class="grow muted">${speedUnit()}</span>${ride.recordingId && html`<i class=${`dot ${ride.paused ? 'soon' : 'late'}`}/><b class="title"><${Elapsed}/></b>`}${left != null && html`<b class="big">${distanceLabel(left)}</b>`}</div>`;
+  const left = ride.toGoal;
+  return html`<div class="fullbar row"><b class="huge">${speed()}</b><span class="grow muted">${speedUnit()}</span>${ride.recordingId && html`<i class=${`dot ${ride.paused ? 'soon' : 'late'}`}/><b class="title"><${Elapsed}/></b>`}${left != null && html`<b class="big" aria-label="Do celu">${distanceLabel(left)}</b>`}</div>`;
 }
 const EndNav = () => html`<${Btn} kind="tonal" icon="close" onClick=${ride.stopNavigation}>Zakończ<//>`;
-function NavigationPanel() {
-  const { nav, navStatus: s } = ride, total = nav.navigator.geometry.total;
+const DrawButton = ({ onDraw, children }) => html`<${Btn} kind="outline" class="wide" icon="edit" onClick=${onDraw}>${children}<//>`;
+function NavigationPanel({ onDraw }) {
+  const { nav, navStatus: s, minutesLeft: min } = ride, total = nav.navigator.geometry.total;
   return html`<div class="row"><div class="grow clip"><b>${routeLabel(nav.record)}</b>${nav.reverse && html`<small class="muted">Kierunek odwrócony</small>`}</div><${EndNav}/></div><${Progress} value=${total > 0 ? (s?.along || 0) / total : 0}/>
-    <div class="stats"><${Stat} value=${speed()} label=${speedUnit()}/><${Stat} value=${distanceLabel(s?.remaining ?? total)} label="do końca"/><${Stat} value=${distanceLabel(total)} label="cała trasa"/></div>`;
+    <div class="stats"><${Stat} value=${speed()} label=${speedUnit()}/><${Stat} value=${distanceLabel(ride.toGoal)} label="do celu"/>${min ? html`<${Stat} value=${min < 60 ? min : `${Math.floor(min / 60)}:${String(min % 60).padStart(2, '0')}`} label=${min < 60 ? 'min do celu' : 'godz. do celu'}/>` : html`<${Stat} value=${distanceLabel(total)} label="cała trasa"/>`}</div><${DrawButton} onDraw=${onDraw}>Zmień trasę kreską<//>`;
 }
-const PinPanel = ({ pin }) => html`<div class="row"><b class="grow clip">${pin.name}</b><${EndNav}/></div><div class="stats"><${Stat} value=${speed()} label=${speedUnit()}/><${Stat} value=${ride.fix ? distanceLabel(distanceMeters(ride.fix.pos, pin.pos)) : '–'} label="do celu"/><${Btn} kind="outline" onClick=${() => openLink(roadsUrl(pin.pos, pin.name))}>Drogami<//></div>`;
+const PinPanel = ({ pin, onDraw }) => html`<div class="row"><b class="grow clip">${pin.name}</b><${EndNav}/></div><div class="stats"><${Stat} value=${speed()} label=${speedUnit()}/><${Stat} value=${ride.fix ? distanceLabel(distanceMeters(ride.fix.pos, pin.pos)) : '–'} label="do celu"/><${Btn} kind="outline" onClick=${() => openLink(roadsUrl(pin.pos, pin.name))}>Drogami<//></div><${DrawButton} onDraw=${onDraw}>Narysuj drogę do celu<//>`;
 
 /** Punkty pośrednie i rysowanie: podpowiedź, a po zmianach ich liczba i cofanie. */
 function ViaRow({ onDraw }) {
   const drawn = ride.via.filter(s => s.length > 1).length, dots = ride.via.length - drawn;
-  return html`${!ride.via.length ? html`<p class="small muted">Przytrzymaj mapę, aby dodać punkt, albo narysuj przebieg palcem.</p>` : html`<div class="row"><span class="grow">${[dots && `Punkty pośrednie: ${dots}`, drawn && `Narysowane odcinki: ${drawn}`].filter(Boolean).join(' • ')}</span><${Btn} kind="text" onClick=${ride.undoVia}>Cofnij<//></div>`}<${Btn} kind="outline" class="wide" icon="edit" onClick=${onDraw}>Rysuj na mapie<//>`;
+  return html`${!ride.via.length ? html`<p class="small muted">Przytrzymaj mapę, aby dodać punkt, albo narysuj przebieg palcem.</p>` : html`<div class="row"><span class="grow">${[dots && `Punkty pośrednie: ${dots}`, drawn && `Narysowane odcinki: ${drawn}`].filter(Boolean).join(' • ')}</span><${Btn} kind="text" onClick=${ride.undoVia}>Cofnij<//></div>`}<${DrawButton} onDraw=${onDraw}>Rysuj na mapie<//>`;
 }
 /** Podgląd trasy terenowej przed ruszeniem; prosta linia zostaje jako wyjście awaryjne. */
 function TerrainPanel({ onDraw }) {
@@ -72,15 +75,16 @@ function TerrainPanel({ onDraw }) {
   return html`<${PanelHead} title=${target.name} close="Anuluj planowanie" onClose=${() => { ride.cancelPlan(); ride.center(); }}/><div class="row two"><${Chip} on=${ride.legalRoutes} onClick=${() => ride.chooseLegal(true)}>Legalnie<//><${Chip} on=${!ride.legalRoutes} onClick=${() => ride.chooseLegal(false)}>Dowolnie<//></div>
     ${ride.planning ? html`<p class="muted">Wyznaczam trasę w terenie…</p><${Progress}/>` : html`${r ? html`<b class="good">${distanceLabel(r.lengthM)} • drogi polne i leśne ${r.terrainShare}%</b>${notes && html`<p class="small muted">${notes}</p>`}
       ${r.crossesBarrier && html`<p class="late">Uwaga: odcinek na przełaj trafia na wodę, bagno, tory, płot lub skarpę. Szukaj przejazdu na miejscu.</p>`}
-      ${r.bannedM >= 1 && html`<p class="late">${ride.legalRoutes && ride.via.length ? `Uwaga: ${banned} przez las, park lub rezerwat bez prawa wjazdu. Poprowadź ją drogą albo polem.` : ride.legalRoutes ? `Start lub cel leży w lesie: ${banned} dojazdu jest bez prawa wjazdu. Ten kawałek przejdź pieszo.` : `Uwaga: ${banned} bez prawa wjazdu (zakaz albo las). Grozi mandat.`}</p>`}
+      ${r.bannedM >= 1 && html`<p class="late">${ride.legalRoutes ? `Uwaga: ${banned} bez prawa wjazdu (czerwone odcinki). ${ride.via.length ? 'Przejdź je pieszo albo narysuj inną drogę.' : 'Na mapie nie ma rozsądnego legalnego objazdu. Przejdź je pieszo albo narysuj własny.'}` : `Uwaga: ${banned} bez prawa wjazdu (zakaz albo las). Grozi mandat.`}</p>`}
+      ${r.ownM >= 60 && html`<p class="small soon">Po Twoich śladach, bez legalnej drogi na mapie: ${distanceLabel(r.ownM)}. Jedź tylko, jeśli masz tam prawo wjazdu.</p>`}
       ${ride.via.length > 0 && r.offMapM >= 60 && html`<p class="small soon">Przejazd przez czyjeś pole wymaga zgody właściciela.</p>`}<p class="small muted">Mapa nie zna wszystkich zakazów ani stromizn. Znaki i to, co widzisz w terenie, są ważniejsze.</p>` : html`<p class="soon">${ride.terrain.problem}</p>`}
       <${ViaRow} onDraw=${onDraw}/><div class="row two">${r ? html`<${Btn} icon="navigation" onClick=${ride.startPlan}>Jedź<//>` : html`<${Btn} onClick=${() => ride.planTo(target.pos, target.name, ride.via)}>Spróbuj ponownie<//>`}<${Btn} kind="outline" onClick=${() => ride.startPin(target.pos, target.name)}>Prosta linia<//></div>`}`;
 }
 /** Panel w trakcie rysowania; ma stałą wysokość, żeby mapa nie uciekała spod palca. */
 function DrawPanel({ onDone }) {
-  const t = ride.terrain, lost = t && !t.route;
-  return html`<b class="title">Rysuj trasę palcem</b><p class=${`line ${lost ? 'soon' : 'good'}`}>${ride.planning ? 'Wyznaczam trasę…' : t?.route ? `Cała trasa: ${distanceLabel(t.route.lengthM)}` : t?.problem || 'Trasa pobiegnie dokładnie po kresce.'}</p><p class="small muted">Resztę dołączy planer. Aby przesunąć mapę, zakończ rysowanie.</p>
-    <div class="row two"><${Btn} kind="outline" disabled=${!ride.via.length} onClick=${ride.undoVia}>Cofnij<//><${Btn} onClick=${onDone}>Gotowe<//></div>`;
+  const t = ride.terrain, lost = t && !t.route, set = on => { settings.snapRoads = on; };
+  return html`<b class="title">Rysuj trasę palcem</b><p class=${`line ${lost ? 'soon' : 'good'}`}>${ride.snapping ? 'Dopasowuję kreskę do dróg…' : ride.planning ? 'Wyznaczam trasę…' : ride.guided ? goalText() || 'Czekam na sygnał GPS' : t?.route ? `Cała trasa: ${distanceLabel(t.route.lengthM)}` : t?.problem || (ride.planTarget ? 'Trasa pobiegnie po kresce.' : 'Cel będzie na końcu kreski.')}</p><div class="row two"><${Chip} on=${settings.snapRoads} onClick=${() => set(true)}>Przyklejaj do dróg<//><${Chip} on=${!settings.snapRoads} onClick=${() => set(false)}>Dokładnie po kresce<//></div><p class="small muted">Resztę dołączy planer. Aby przesunąć mapę, zakończ rysowanie.</p>
+    <div class="row two"><${Btn} kind="outline" disabled=${!ride.canUndoVia || ride.snapping} onClick=${ride.undoStroke}>Cofnij<//><${Btn} onClick=${onDone}>Gotowe<//></div>`;
 }
 const DRAFT_HINTS = { climb: 'Ustaw się na dole, włącz nagrywanie i zatrzymaj je na szczycie.', track: 'Włącz przed linią startu i przejedź pełne okrążenie, aż miniesz start.', trial: 'Włącz na starcie i zatrzymaj za metą.' };
 /** Podpowiedź przed nagraniem nowego miejsca i w jego trakcie. */
@@ -95,7 +99,7 @@ function TrailPanel({ trail, onClose, onDetails }) {
 /** Wczytana trasa albo podpowiedź, jak ją wybrać; aplikacja sama niczego nie podstawia. */
 function RoutePanel({ onDraw, onPlan }) {
   const r = ride.loaded, near = r && ride.nearby.find(n => n.record.id === r.id);
-  if (!r) return html`<${PanelHead} icon="route" title="Wyznacz trasę" detail="Przytrzymaj mapę, aby wskazać cel, albo dotknij szlaku."/>`;
+  if (!r) return html`<${PanelHead} icon="route" title="Wyznacz trasę" detail="Przytrzymaj mapę, aby wskazać cel, dotknij szlaku albo narysuj trasę."/><${DrawButton} onDraw=${onDraw}>Narysuj trasę palcem<//>`;
   return html`<${PanelHead} icon="route" title=${routeLabel(r)} detail=${[kmLabel(r.distanceKm), near && awayText(near.distance)].filter(Boolean).join(' • ')} good=${!!near} close="Schowaj trasę" onClose=${ride.unload}/>
     <div class="row two">${near && html`<${Btn} icon="navigation" onClick=${() => ride.join(near)}>Dołącz do trasy<//>`}<${Btn} kind="outline" icon=${near ? null : 'navigation'} onClick=${() => onPlan(r)}>${near ? 'Opcje nawigacji' : 'Nawiguj'}<//></div>${r.status === 'planned' && html`<${ViaRow} onDraw=${onDraw}/>`}`;
 }
@@ -117,11 +121,11 @@ function RoutesSheet({ onShare, onNavigate, onShow, onDismiss }) {
 }
 function NameDialog({ initial, onDismiss, onSave }) { const [name, setName] = useState(initial || ''); return html`<${Dialog} title="Nazwa trasy" onDismiss=${onDismiss} actions=${html`<${Btn} kind="text" onClick=${onDismiss}>Anuluj<//><${Btn} kind="text" onClick=${() => onSave(name)}>Zapisz<//>`}><${Field} label="Nazwa" value=${name} onInput=${setName} onEnter=${() => onSave(name)}/><//>`; }
 function NavigationDialog({ record, onDismiss, onStart }) {
-  const points = useAsync(() => ride.pointsOf(record.id), [record.id], null), [turned, setTurned] = useState(null), [fromStart, setStart] = useState(false);
+  const points = useAsync(() => ride.pointsOf(record.id), [record.id], null), [turned, setTurned] = useState(null), [fromStart, setStart] = useState(false), [byRoads, setRoads] = useState(true);
   const reverse = turned ?? (points ? ride.suggestReverse(points) : false), ordered = useMemo(() => !points ? NONE : reverse ? [...points].reverse() : points, [points, reverse]), detail = start => { const d = ride.distanceTo(ordered, start); return d == null ? 'Czekam na GPS' : `${distanceLabel(d)} w linii prostej`; };
-  return html`<${Dialog} title="Nawigacja" onDismiss=${onDismiss} actions=${html`<${Btn} kind="text" onClick=${onDismiss}>Anuluj<//><${Btn} disabled=${!points} onClick=${() => onStart(reverse, fromStart)}>Start<//>`}><b class="accent">${routeLabel(record)}</b>
+  return html`<${Dialog} title="Nawigacja" onDismiss=${onDismiss} actions=${html`<${Btn} kind="text" onClick=${onDismiss}>Anuluj<//><${Btn} disabled=${!points} onClick=${() => onStart(reverse, fromStart, byRoads)}>Start<//>`}><b class="accent">${routeLabel(record)}</b>
     <${Radio} on=${!fromStart} onClick=${() => setStart(false)} label="Dołącz w najbliższym punkcie" detail=${detail(false)}/><${Radio} on=${fromStart} onClick=${() => setStart(true)} label="Zacznij od początku trasy" detail=${detail(true)}/><${Switch} label="Odwróć kierunek" on=${reverse} onChange=${setTurned}/>
-    <p class="small muted">Aplikacja prowadzi po zapisanym śladzie. Dojazd do niego pokazuje w linii prostej, bez wyznaczania dróg.</p><//>`;
+    <${Switch} label="Dojazd do śladu drogami" detail="Planer wyznaczy drogę do śladu; bez tego strzałka prowadzi w linii prostej" on=${byRoads} onChange=${setRoads}/><//>`;
 }
 /** Nagranie trwa, dopóki użytkownik nie zapisze go lub nie odrzuci, więc przypadkowe „Stop” niczego nie psuje. */
 function FinishDialog({ onSaved, onDismiss }) {
@@ -139,8 +143,8 @@ function PoiDialog({ onDismiss, onSave }) {
 const DarkScreen = ({ onDismiss }) => { useBack(onDismiss); return html`<div class="dark" role="button" aria-label="Dotknij dwa razy, aby wrócić" onDblClick=${onDismiss}><b><${Elapsed}/></b><span>${kmLabel(ride.trailDistance / 1000)}${ride.paused && ' • wstrzymane'}</span><small>Dotknij dwa razy, aby wrócić</small></div>`; };
 
 export function RouteScreen({ accent, mth, onGta, onPublish }) {
-  const [map, setMap] = useState(null), [open, setOpen] = useState(null), [plan, setPlan] = useState(null), [laneId, setLane] = useState(null), [target, setTarget] = useState(null), [spot, setSpot] = useState(null), [pickedId, setPicked] = useState(null), [drawing, setDrawing] = useState(false), [dark, setDark] = useState(false);
-  const [topRef, top] = useHeight(), [bottomRef, bottom] = useHeight(), { nav, pin, attempt } = ride, full = ride.fullscreen, bare = full && !(ride.guided && settings.fullHints), hidden = hiddenKinds(), hiddenKey = [...hidden].sort().join(), close = () => setOpen(null);
+  const [map, setMap] = useState(null), [open, setOpen] = useState(null), [plan, setPlan] = useState(null), [laneId, setLane] = useState(null), [target, setTarget] = useState(null), [spot, setSpot] = useState(null), [pickedId, setPicked] = useState(null), [dark, setDark] = useState(false);
+  const [topRef, top] = useHeight(), [bottomRef, bottom] = useHeight(), { nav, pin, attempt, drawing } = ride, setDrawing = ride.setDrawing, full = ride.fullscreen, bare = full && !(ride.guided && settings.fullHints), hidden = hiddenKinds(), hiddenKey = [...hidden].sort().join(), close = () => setOpen(null);
   useEffect(() => { ride.resumeView(); if (crew.state === LOADING) crew.open(); }, []);
   useEffect(() => { updateSpots(ride.fix?.pos ?? null, hidden); });
   useEffect(() => { let live = true; crew.trails(crew.places.filter(p => !hidden.has(p.type))).then(t => { if (live) { ride.crewTrails = t; changed(); } }); return () => { live = false; }; }, [crew.places, crew.tracksReady, hiddenKey]);
@@ -148,25 +152,25 @@ export function RouteScreen({ accent, mth, onGta, onPublish }) {
   const idle = !ride.guided && !ride.planning && !ride.terrain && !ride.draft, picked = idle && !ride.loaded ? ride.crewTrails.find(t => t.place.id === pickedId) : null;
   useEffect(() => { if (!idle || ride.loaded) setPicked(null); }, [idle, ride.loaded?.id]);
   const pick = line => { if (!idle) return; const t = ride.crewTrails.find(t => t.line === line); if (t) { ride.unload(); setPicked(t.place.id); } else { const n = ride.nearby.find(n => n.points === line); if (n) ride.show(n.record); } };
-  const planned = ride.planTarget, canDraw = !!planned && !ride.guided; useEffect(() => { if (!canDraw) setDrawing(false); }, [canDraw]);
-  const draw = () => { ride.follow = false; ride.fullscreen = false; setDrawing(true); changed(); }; useFullscreen(); useBack(() => setDrawing(false), drawing);
+  const planned = ride.planTarget, canDraw = !attempt && !ride.draft; useEffect(() => { if (!canDraw) setDrawing(false); }, [canDraw]); useEffect(() => () => setDrawing(false), []);
+  const draw = () => setDrawing(true), turn = ride.follow && ride.heading != null ? ride.turnMap : null; useFullscreen(); useBack(() => setDrawing(false), drawing);
   const pois = useMemo(() => [...ride.loadedPois, ...ride.recordingPois], [ride.loadedPois, ride.recordingPois]);
   const trails = useMemo(() => [...ride.crewTrails.filter(t => t !== picked).map(t => t.line), ...(ride.guided ? [] : ride.nearbyLines.filter(own => !ride.crewTrails.some(t => sameTrail(own, t.line))))], [ride.nearbyLines, ride.crewTrails, ride.guided, picked]);
   const s = ride.navStatus, approach = s && (s.phase === NavPhase.APPROACH || s.phase === NavPhase.OFF_ROUTE) ? s.target : pin?.pos ?? (attempt && !attempt.over && (attempt.phase === RunPhase.TO_START || attempt.missed != null) ? attempt.tracker?.target : null);
   const openPlace = id => { crew.openPlace = id; onGta(); }, planning = ride.planning || ride.terrain, near = target && planned ? ride.via.map(v => [stopDistance(v, target), v]).sort((a, b) => a[0] - b[0]).filter(a => a[0] <= 28 * metersPerPixel(map, target))[0]?.[1] : null, lane = crew.lanes.find(l => l.id === laneId), untarget = () => setTarget(null);
-  return html`<div class=${`screen stack ${settings.sunMode ? 'sun' : ''}`}><${RouteMap} content=${{ route: picked?.line || ride.route, trail: ride.trail, nearby: trails, nearbyAccent: true, lanes: settings.crewLanes ? ride.lanes : NONE, allowed: ride.allowed, pois, via: ride.via, position: ride.fix?.pos, heading: ride.heading, approach, navigating: ride.guided, bold: settings.sunMode, pin: pin?.pos ?? planned?.pos, spots }}
-      follow=${ride.follow} layer=${ride.layer} centerRequest=${ride.centerRequest} fitRequest=${ride.fitRequest} top=${bare ? 0 : top} bottom=${bare ? 0 : bottom} speed=${settings.speedZoom ? ride.fix?.speed || 0 : null} zoomOffset=${ride.zoomOffset} tilt=${settings.nav3d} extras accent=${accent} onMap=${setMap}
+  return html`<div class=${`screen stack ${settings.sunMode ? 'sun' : ''}`}><${RouteMap} content=${{ route: picked?.line || ride.route, trail: ride.trail, nearby: trails, nearbyAccent: true, lanes: settings.crewLanes ? ride.lanes : NONE, allowed: ride.allowed, ridden: ride.ridden, closed: ride.guided ? NONE : ride.terrain?.route?.closed, pois, via: ride.via, position: ride.fix?.pos, heading: ride.heading, approach, navigating: ride.guided, bold: settings.sunMode, pin: pin?.pos ?? planned?.pos, spots }}
+      follow=${ride.follow} layer=${ride.layer} centerRequest=${ride.centerRequest} fitRequest=${ride.fitRequest} top=${bare ? 0 : top} bottom=${bare ? 0 : bottom} speed=${settings.speedZoom ? ride.fix?.speed || 0 : null} zoomOffset=${ride.zoomOffset} tilt=${settings.nav3d} north=${settings.northUp} extras accent=${accent} onMap=${setMap}
       onLongPress=${p => { if (!ride.guided) setTarget(p); }} onSpot=${setSpot} onLane=${l => { if (!ride.guided) setLane(l.id); }} onTrail=${pick} onManualMove=${() => ride.setFollow(false)}/>
     ${drawing && !full && html`<${DrawLayer} map=${map} accent=${accent} onStroke=${ride.guideAlong}/>`}
-    ${bare ? html`<div class="mapcorner">${!ride.follow && html`<${MapButton} icon="center" label="Śledź moją pozycję" onClick=${ride.center}/>`}<${FullscreenButton}/></div>` : html`<div class="overlay"><div ref=${topRef}>${nav ? html`<${NavBanner} message=${navMessage()}/>` : pin ? html`<${NavBanner} message=${pinMessage()}/>` : attempt ? html`<${NavBanner} message=${attempt.message(ride.fix, ride.heading)}/>` : html`<${GpsStatus}/>`}</div>
-      <div class="maptools"><${FullscreenButton}/>${full ? html`<${MapButton} icon="add" label="Przybliż" onClick=${() => map?.zoomBy(1)}/><${MapButton} icon="remove" label="Oddal" onClick=${() => map?.zoomBy(-1)}/>` : html`<${MapTools} map=${map}/>`}${(!full || !ride.follow) && html`<${MapButton} icon="center" label="Śledź moją pozycję" active=${ride.follow} onClick=${ride.center}/>`}${!full && ride.recordingId && html`<${MapButton} label="Przyciemnij ekran podczas nagrywania" onClick=${() => setDark(true)}><i class="moon"/><//>`}</div>
+    ${bare ? html`${ride.toGoal != null && html`<div class="goalpill pill">${goalText()}</div>`}<div class="mapcorner"><${Compass} map=${map} onTurn=${turn}/>${!ride.follow && html`<${MapButton} icon="center" label="Śledź moją pozycję" onClick=${ride.center}/>`}<${FullscreenButton}/></div>` : html`<div class="overlay"><div ref=${topRef}>${nav ? html`<${NavBanner} message=${navMessage()}/>` : pin ? html`<${NavBanner} message=${pinMessage()}/>` : attempt ? html`<${NavBanner} message=${attempt.message(ride.fix, ride.heading)}/>` : html`<${GpsStatus}/>`}</div>
+      <div class="maptools"><${FullscreenButton}/>${full ? html`<${Compass} map=${map} onTurn=${turn}/><${MapButton} icon="add" label="Przybliż" onClick=${() => map?.zoomBy(1)}/><${MapButton} icon="remove" label="Oddal" onClick=${() => map?.zoomBy(-1)}/>` : html`<${MapTools} map=${map} onTurn=${turn}/>`}${(!full || !ride.follow) && html`<${MapButton} icon="center" label="Śledź moją pozycję" active=${ride.follow} onClick=${ride.center}/>`}${!full && ride.recordingId && html`<${MapButton} label="Przyciemnij ekran podczas nagrywania" onClick=${() => setDark(true)}><i class="moon"/><//>`}</div>
       <div ref=${bottomRef}>${full ? html`<${FullscreenBar}/>` : html`<section class="panel half">${drawing ? html`<${DrawPanel} onDone=${() => setDrawing(false)}/>` : html`
-        ${nav ? html`<${NavigationPanel}/>` : pin ? html`<${PinPanel} pin=${pin}/>` : attempt ? html`<${AttemptPanel} attempt=${attempt} onEnd=${() => attempt.over ? ride.stopNavigation() : setOpen('end')} onPlace=${() => { ride.stopNavigation(); openPlace(attempt.place.id); }}/>` : planning ? html`<${TerrainPanel} onDraw=${draw}/>` : ride.draft ? html`<${DraftPanel}/>` : picked ? html`<${TrailPanel} trail=${picked} onClose=${() => setPicked(null)} onDetails=${() => openPlace(picked.place.id)}/>` : html`<${RoutePanel} onDraw=${draw} onPlan=${setPlan}/>`}
+        ${nav ? html`<${NavigationPanel} onDraw=${draw}/>` : pin ? html`<${PinPanel} pin=${pin} onDraw=${draw}/>` : attempt ? html`<${AttemptPanel} attempt=${attempt} onEnd=${() => attempt.over ? ride.stopNavigation() : setOpen('end')} onPlace=${() => { ride.stopNavigation(); openPlace(attempt.place.id); }}/>` : planning ? html`<${TerrainPanel} onDraw=${draw}/>` : ride.draft ? html`<${DraftPanel}/>` : picked ? html`<${TrailPanel} trail=${picked} onClose=${() => setPicked(null)} onDetails=${() => openPlace(picked.place.id)}/>` : html`<${RoutePanel} onDraw=${draw} onPlan=${setPlan}/>`}
         ${ride.recordingId && html`<${RecordingStats} onRoutes=${() => setOpen('routes')}/>`}${!attempt && !planning && html`<${ActionRow} onStop=${() => setOpen('finish')} onPoi=${() => setOpen('poi')} onRoutes=${() => setOpen('routes')}/>`}
         ${!ride.recordingId && idle && html`<${Btn} kind="tonal" class="wide" icon="climb" onClick=${onGta}>GTA MODE • mapa ekipy<//>`}`}</section>`}</div></div>`}
     ${dark && ride.recordingId && html`<${DarkScreen} onDismiss=${() => setDark(false)}/>`}
     ${open === 'routes' && html`<${RoutesSheet} onDismiss=${close} onShare=${r => { close(); onPublish(r, 'route'); }} onNavigate=${r => { close(); setPlan(r); }} onShow=${r => { close(); ride.show(r); }}/>`}
-    ${plan && html`<${NavigationDialog} record=${plan} onDismiss=${() => setPlan(null)} onStart=${(rev, first) => { setPlan(null); ride.startNavigation(plan, rev, first); }}/>`}
+    ${plan && html`<${NavigationDialog} record=${plan} onDismiss=${() => setPlan(null)} onStart=${(rev, first, roads) => { setPlan(null); roads ? ride.navigateTo(plan, rev, first) : ride.startNavigation(plan, rev, first); }}/>`}
     ${spot && html`<${SpotSheet} spot=${spot} onDismiss=${() => setSpot(null)} onGuide=${() => { setSpot(null); ride.planTo(spot.pos, spot.name); }}/>`}${lane && html`<${LaneSheet} lane=${lane} legal=${ride.legalRoutes} onDismiss=${() => setLane(null)} onGuide=${() => { setLane(null); ride.planLane(lane); }}/>`}
     ${target && planned && html`<${Sheet} onDismiss=${untarget} label="Wybrane miejsce"><b class="big">${near ? near.length > 1 ? 'Narysowany odcinek' : 'Punkt pośredni' : 'Wybrane miejsce'}</b>${near ? html`<${Btn} class="wide" icon="delete" onClick=${() => { untarget(); ride.dropVia(near); }}>${near.length > 1 ? 'Usuń odcinek z trasy' : 'Usuń punkt z trasy'}<//>` : html`<${Btn} class="wide" icon="route" onClick=${() => { untarget(); ride.guideThrough(target); }}>Prowadź przez to miejsce<//><p class="small muted">Cel zostaje: ${planned.name}. Na drodze trasa pojedzie tą drogą, a poza nią na przełaj do punktu i dalej do następnej drogi.</p>`}<${Btn} kind="outline" class="wide" icon="pin" onClick=${() => { untarget(); ride.planTo(target, 'Wybrany punkt'); }}>Ustaw tu nowy cel<//><//>`}
     ${target && !planned && html`<${Confirm} title="Prowadzić do tego punktu?" text=${(ride.fix ? `${distanceLabel(distanceMeters(ride.fix.pos, target))} w linii prostej. ` : '') + 'Aplikacja wyznaczy trasę drogami polnymi i leśnymi, z dala od zabudowy.'} yes="Prowadź" safe onDismiss=${untarget} onConfirm=${() => { untarget(); ride.planTo(target, 'Wybrany punkt'); }}/>`}

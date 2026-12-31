@@ -118,7 +118,12 @@ export class RouteNavigator {
     const target = this.phase === NavPhase.APPROACH && this.fromStart ? g.at(0)
       : this.phase === NavPhase.APPROACH || this.phase === NavPhase.OFF_ROUTE ? g.at(this.joinMatch(p, heading)?.along ?? 0) : g.at(this.along);
     const turn = this.phase === NavPhase.ON_ROUTE ? g.turns.find(t => t.along > this.along + 5) || null : null;
-    return { phase: this.phase, along: this.along, remaining: Math.max(0, g.total - this.along), target, targetDistance: distanceMeters(p, target), targetBearing: bearingTo(p, target), turn, turnDistance: turn ? turn.along - this.along : 0 };
+    return { phase: this.phase, along: this.along, remaining: Math.max(0, g.total - this.along), toGoal: this.toGoal(p, heading), target, targetDistance: distanceMeters(p, target), targetBearing: bearingTo(p, target), turn, turnDistance: turn ? turn.along - this.along : 0 };
+  }
+  /** Droga do celu także przed wjazdem na trasę: dojazd w linii prostej i reszta śladu. */
+  toGoal(p, heading) {
+    if (this.phase === NavPhase.ON_ROUTE || this.phase === NavPhase.FINISHED) return Math.max(0, this.geometry.total - this.along);
+    const at = this.phase === NavPhase.APPROACH && this.fromStart ? 0 : this.joinMatch(p, heading)?.along ?? 0; return distanceMeters(p, this.geometry.at(at)) + this.geometry.total - at;
   }
   join(at) { this.along = at; this.phase = NavPhase.ON_ROUTE; }
   /** Na pętli start i meta leżą obok siebie; końcówkę wybiera tylko wtedy, gdy jest wyraźnie bliżej. */
@@ -146,12 +151,24 @@ export function insertStop(from, via, to, stop) {
   return [...via.slice(0, best[0]), best[1], ...via.slice(best[0])];
 }
 const thin = (line, gap) => line.reduce((out, p) => { if (!out.length || distanceMeters(out[out.length - 1], p) >= gap) out.push(p); return out; }, []);
-/** Dodaje kreskę do planu; null, gdy jest za krótka. */
-export function addStroke(from, via, to, stroke, reach) {
-  const s = thin(stroke, Math.max(3, reach / 6)); if (s.length < 2) return null;
+/** Dodaje kreskę do planu; null, gdy jest za krótka. exact zostawia dokładny przebieg kreski przyklejonej do dróg; to = null dokłada kreskę na końcu. */
+export function addStroke(from, via, to, stroke, reach, exact = false) {
+  const s = exact ? stroke : thin(stroke, Math.max(3, reach / 6)); if (s.length < 2) return null;
   const rest = via.filter(v => v.length > 1 || stopDistance(s, v[0]) > reach);
   for (let i = 0; i < rest.length; i++) if (rest[i].length > 1) { const longer = extendLane(rest[i], s, reach); if (longer) return [...rest.slice(0, i), longer, ...rest.slice(i + 1)]; }
-  return insertStop(from, rest, to, s);
+  if (to) return insertStop(from, rest, to, s);
+  const last = rest.length ? rest[rest.length - 1] : [from], end = last[last.length - 1];
+  return [...rest, distanceMeters(end, s[0]) <= distanceMeters(end, s[s.length - 1]) ? s : [...s].reverse()];
+}
+/** Przejechany ślad pocięty w miejscach bez GPS, bez drgań z postoju; tylko taki nadaje się na drogę dla planera. */
+export function riddenPieces(points) {
+  const out = []; let part = [];
+  for (const p of points) {
+    const last = part[part.length - 1], d = last ? distanceMeters(last, p) : 0;
+    if (last && (d > 150 || d > 60 && p.time - last.time > 60000)) { out.push(part); part = []; }
+    if (!part.length || d >= 8) part.push(p);
+  }
+  out.push(part); return out.map(l => l.map(p => pos(p.lat, p.lon))).filter(l => l.length > 1 && lineLength(l) >= 50);
 }
 export const stopDistance = (stop, p) => stop.length < 2 ? distanceMeters(stop[0], p) : new RouteGeometry(stop).match(p)?.distance ?? distanceMeters(stop[0], p);
 export function remainingVia(via, route, along, here) {

@@ -17,7 +17,7 @@ const AT = {
 const start = Object.fromEntries(Object.keys(AT).map(k => [k, Math.floor(Math.random() * AT[k].length)]));
 /** n-te z kolei zdjęcie tematu, stałe do zamknięcia aplikacji; kolejne numery dają różne zdjęcia. */
 export function photo(topic, n = 0) { const i = (start[topic] + n) % AT[topic].length; return { file: topic + (i + 1), at: AT[topic][i] }; }
-const WORK = { 'Olej': 'olej', 'Pompa oleju': 'olej', 'Filtr powietrza': 'filtr', 'Filtr paliwa': 'filtr', 'Gaźnik': 'filtr', 'Świeca': 'swieca', 'Napęd': 'naped', 'Zawieszenie': 'zawieszenie', 'Łożysko wahacza': 'zawieszenie', 'Główka ramy': 'zawieszenie', 'Korba': 'korba', 'Łożyska silnika': 'korba', 'Tłok': 'cylinder', 'Stan cylindra': 'cylinder', 'Zawór wydechowy': 'cylinder', 'Luzy zaworowe': 'cylinder', 'Rozrząd': 'cylinder' };
+const WORK = { 'Olej': 'olej', 'Pompa oleju': 'olej', 'Filtr powietrza': 'filtr', 'Filtr paliwa': 'filtr', 'Gaźnik': 'filtr', 'Świeca': 'swieca', 'Napęd': 'naped', 'Zawieszenie': 'zawieszenie', 'Łożysko wahacza': 'zawieszenie', 'Główka ramy': 'zawieszenie', 'Remont silnika': 'cylinder', 'Korba': 'korba', 'Łożyska silnika': 'korba', 'Tłok': 'cylinder', 'Stan cylindra': 'cylinder', 'Zawór wydechowy': 'cylinder', 'Luzy zaworowe': 'cylinder', 'Rozrząd': 'cylinder' };
 /** Temat zdjęcia dla rodzaju pracy; pozostałe prace pokazują narzędzia. */
 export const workPhoto = category => WORK[category] ?? 'warsztat';
 /** Autorzy i licencje: [tytuł, autor, licencja, strona]. Zdjęcia są przycięte i zmniejszone, a sceny z jazdy zamienione na czarno-białe. */

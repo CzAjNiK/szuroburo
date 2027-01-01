@@ -33,7 +33,7 @@ const PRESETS = [['Kompaktowy', 85, 100], ['Standardowy', 100, 100], ['Duży', 1
 function ScaleSettings() {
   const [now, setNow] = useState(scaleOf), [[i, t], set] = useState(now), same = (a, b) => a[0] === b[0] && a[1] === b[1], slider = (label, v, min, max, f) => html`<label class="slider"><span>${label}<b class="accent">${v}%</b></span><input type="range" min=${min} max=${max} step="5" value=${v} onInput=${e => f(+e.target.value)}/></label>`;
   return html`<div class="chips">${PRESETS.map(([label, a, b]) => html`<${Chip} on=${same([i, t], [a, b])} onClick=${() => set([a, b])}>${label}<//>`)}</div>${slider('Rozmiar interfejsu', i, 70, 130, v => set([v, t]))}${slider('Rozmiar tekstu', t, 80, 140, v => set([i, v]))}
-    ${!same([i, t], now) && html`<b>Podgląd</b><div style=${{ zoom: i / now[0], '--text': t / 100 }}><${HubTile} title="Korba" icon="crank" headline="Za 28.5 mth" detail="co 100.0 mth" color=${COLORS.good}/></div>`}
+    ${!same([i, t], now) && html`<b>Podgląd</b><div style=${{ zoom: i / now[0], '--text': t / 100 }}><${HubTile} title="Remont silnika" icon="piston" headline="Za 28.5 mth" detail="co 100.0 mth" color=${COLORS.good}/></div>`}
     <div class="row two"><${Btn} kind="outline" disabled=${same([i, t], [100, 100])} onClick=${() => set([100, 100])}>Resetuj<//><${Btn} disabled=${same([i, t], now)} onClick=${() => { ui.set({ interface: i, text: t }); applyScale(); setNow([i, t]); }}>Zastosuj<//></div>`;
 }
 function DataSettings({ onRestored }) {
@@ -87,6 +87,7 @@ export function SettingsScreen({ data, recording, onDriver, onLevel, onAccount, 
 
 /** [wersja, ...zmiany] od najnowszej; nowe dopisuj na początku, a wydanych nie zmieniaj, bo okno po aktualizacji pokazuje wpisy nad ostatnio widzianym. */
 const OLDER = 'Wcześniejsze wersje', NEWS = [
+  ['2.9.4', '„Remont silnika”: tłok, cylinder i korba w jednej pozycji planu. Każda część ma swój termin, a aplikacja podpowiada, czy przy wymianie tłoka wymienić też korbę. Dawne wpisy i terminy zostają', 'Interwały częściej lub rzadziej: suwakiem w planie serwisowym albo w „Popraw termin” przesuniesz wszystkie terminy motocykla o wybrany procent względem serwisówki'],
   ['2.9.3', 'Kropki w „Konto ekipy”: zielona oznacza, że osoba udostępnia pozycję, żółta, że ma tylko otwartą aplikację, a czerwona, że jest offline. Rodzic i Widz widzą je tylko u osób, które pozwoliły im na podgląd', 'Zdjęcia na stronie głównej: skok z hopy za aktywnym motocyklem, części i narzędzia w kafelkach, a enduro i cross przy pracach serwisowych i liście motocykli. Przy każdym otwarciu inne', 'Kafelek „Mapa ekipy” pokazuje z satelity losowe okolice z Waszymi miejscami', 'Admin aplikacji: zakłada ekipę z kodem, nadaje admina ekipy, blokuje konta, przywraca usunięte miejsca i widzi dziennik zmian'],
   ['2.9.2', 'Admin aplikacji może w „Konto ekipy” zarządzać innymi ekipami i miejscami na ich mapach. Nie widzi ich czatu ani pozycji'],
   ['2.9.1', 'Instrukcje w menu: ekran „Technikalia serwisowe” ma teraz oba przyciski po polsku'],

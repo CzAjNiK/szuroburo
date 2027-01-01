@@ -37,7 +37,7 @@ export function brandAccent(brand, panel = '22262B') {
 }
 
 // --- zapis garażu; pola jak w JSON-ie Androida ---
-export const newBike = (id, extra = {}) => ({ id, name: '', hours: 0, year: '', cc: '', oil: 15, air: 20, lastOil: 0, lastAir: 0, lastDrive: 0, lastPiston: 0, brand: 'KTM', crankInterval: 100, lastCrank: 0, crankNote: '', cylinderInterval: 80, lastCylinder: 0, cylinderCoating: 'Nieokreślone', pistonSelection: 'Nieokreślone', cylinderNote: '', suspensionInterval: 30, lastSuspension: 0, driveInterval: 30, pistonInterval: 80, category: 'Enduro', engineCycle: '2T', ...extra });
+export const newBike = (id, extra = {}) => ({ id, name: '', hours: 0, year: '', cc: '', oil: 15, air: 20, lastOil: 0, lastAir: 0, lastDrive: 0, lastPiston: 0, brand: 'KTM', crankInterval: 100, lastCrank: 0, crankNote: '', cylinderInterval: 80, lastCylinder: 0, cylinderCoating: 'Nieokreślone', pistonSelection: 'Nieokreślone', cylinderNote: '', suspensionInterval: 30, lastSuspension: 0, driveInterval: 30, pistonInterval: 80, category: 'Enduro', engineCycle: '2T', pct: 0, ...extra });
 const defaults = () => ({ bikes: [newBike(1, { name: 'EXC 300', hours: 12.5, year: '2023', cc: '300', lastOil: 12.5, lastAir: 12.5, lastDrive: 12.5, lastPiston: 12.5, lastCrank: 12.5, lastCylinder: 12.5, lastSuspension: 12.5 })], activeId: 1, services: [], rides: [], notes: [], driver: '', phone: '', level: '', onboarded: false, mthRides: [], mthLog: [] });
 const list = v => Array.isArray(v) ? v : [];
 const ridesIn = a => list(a).map(r => ({ id: r.id, bikeId: r.bikeId, runs: list(r.runs).reduce((o, v, i, all) => { if (i % 2) o.push([all[i - 1], v]); return o; }, []) })).filter(r => r.runs.length);
@@ -46,7 +46,7 @@ const ridesOut = a => a.map(r => ({ id: r.id, bikeId: r.bikeId, runs: r.runs.fla
 export function parseGarage(raw) {
   const o = JSON.parse(raw), need = (v, type) => { if (typeof v !== type) throw new Error('Uszkodzony zapis garażu'); return v; };
   const bikes = list(o.bikes).map(b => { need(b.id, 'number'); need(b.name, 'string'); need(b.hours, 'number'); return newBike(b.id, b); });
-  const services = list(o.services).map(s => { need(s.id, 'number'); need(s.category, 'string'); return { id: s.id, bikeId: s.bikeId, category: s.category, date: s.date || '', hours: +s.hours || 0, cost: +s.cost || 0, note: s.note || '' }; });
+  const services = list(o.services).map(s => { need(s.id, 'number'); need(s.category, 'string'); return { id: s.id, bikeId: s.bikeId, category: s.category, date: s.date || '', hours: +s.hours || 0, cost: +s.cost || 0, note: s.note || '', ...(Array.isArray(s.parts) && { parts: s.parts }) }; });
   const used = new Set(); let next = nextId(list(o.notes).map(n => n.id || 0));
   const notes = list(o.notes).map(n => { let id = n.id || 0; if (id <= 0 || used.has(id)) { while (used.has(next)) next++; id = next++; } used.add(id); return { id, bikeId: n.bikeId, title: n.title || '', body: n.body || '', updatedAt: n.updatedAt || 0 }; });
   return { bikes, activeId: o.activeId ?? 1, services, rides: list(o.rides), notes, driver: o.driver || '', phone: o.phone || '', level: String(o.level ?? ''), onboarded: !!o.onboarded, mthRides: ridesIn(o.mthRides), mthLog: list(o.mthLog).filter(e => SOURCES[e.source]).map(e => ({ ...e, rides: ridesIn(e.rides) })) };
@@ -130,14 +130,32 @@ export const LEVELS = [
 export const levelName = id => LEVELS.find(l => l.id === id)?.label;
 export const levelFrom = s => LEVELS.find(l => String(s) === String(l.id) || String(s).toLowerCase() === l.label.toLowerCase())?.id ?? null;
 export const ridingLevel = d => levelFrom(d.level) ?? 2;
+const oldest = bike => bike.category === 'Cross' ? 3 : 1;
+/** Zalecany interwał każdej pracy, także tych złożonych w „Remont silnika”. */
+const advised = (bike, level) => Object.fromEntries(partsOf(serviceProfile(bike, level).tasks).map(t => [t.category, t.everyMth]));
+/** Skutek przesunięcia terminów o pct procent: [{category, title, from, to, own}]. Wpisane ręcznie (own) zmienia dopiero all. */
+export const pctChanges = (bike, level, pct, all) => {
+  const before = advised(bike, level ?? oldest(bike)), now = advised(bike, level ?? 2);
+  return partsOf(serviceProfile({ ...bike, pct }, level ?? 2).tasks).filter(t => t.everyMth != null).map(t => {
+    const stored = intervalOf(bike, t.category), from = stored ?? now[t.category], own = stored != null && stored !== before[t.category];
+    return { category: t.category, title: t.title, from, to: own && !all ? from : t.everyMth, own };
+  });
+};
+export const withPct = (bike, level, pct, all) => pctChanges(bike, level, pct, all).reduce((b, c) => withInterval(b, c.category, c.to), { ...bike, pct });
 /** Przelicza tylko te interwały, które równały się dawnemu zaleceniu; wpisane ręcznie zostają. */
 export const levelChanges = (bikes, old, now) => bikes.flatMap(bike => {
-  const before = Object.fromEntries(serviceProfile(bike, old ?? (bike.category === 'Cross' ? 3 : 1)).tasks.map(t => [t.category, t.everyMth]));
-  return serviceProfile(bike, now).tasks.map(t => { const own = intervalOf(bike, t.category); return own != null && t.everyMth != null && own === before[t.category] && own !== t.everyMth ? { bikeId: bike.id, bike: `${bike.brand} ${bike.name}`, category: t.category, title: t.title, from: own, to: t.everyMth } : null; }).filter(Boolean);
+  const before = advised(bike, old ?? oldest(bike));
+  return partsOf(serviceProfile(bike, now).tasks).map(t => { const own = intervalOf(bike, t.category); return own != null && t.everyMth != null && own === before[t.category] && own !== t.everyMth ? { bikeId: bike.id, bike: `${bike.brand} ${bike.name}`, category: t.category, title: t.title, from: own, to: t.everyMth } : null; }).filter(Boolean);
 });
 export function withLevel(d, level) { const ch = levelChanges(d.bikes, levelFrom(d.level), level); return { ...d, level: String(level), bikes: d.bikes.map(b => ch.filter(c => c.bikeId === b.id).reduce((x, c) => withInterval(x, c.category, c.to), b)) }; }
 
 // --- plan serwisowy ---
+/** Jedna pozycja planu na tłok, cylinder i korbę. Każda część ma własny licznik, bo instrukcje podają dla nich różne terminy. */
+export const ENGINE = 'Remont silnika', ENGINE_PARTS = ['Tłok', 'Stan cylindra', 'Korba'];
+const partsOf = tasks => tasks.flatMap(t => t.subs ?? [t]);
+/** Czy wpis historii zeruje licznik tej pracy; dawne wpisy mają w kategorii samą część. */
+const covers = (s, category) => s.category === category || s.category === ENGINE && !!s.parts?.includes(category);
+const countersOf = s => s.category === ENGINE ? s.parts ?? [] : [s.category];
 export const FIELDS = { 'Olej': ['oil', 'lastOil'], 'Filtr powietrza': ['air', 'lastAir'], 'Napęd': ['driveInterval', 'lastDrive'], 'Tłok': ['pistonInterval', 'lastPiston'], 'Korba': ['crankInterval', 'lastCrank'], 'Stan cylindra': ['cylinderInterval', 'lastCylinder'], 'Zawieszenie': ['suspensionInterval', 'lastSuspension'] };
 export const baselineOf = (b, c) => FIELDS[c] ? b[FIELDS[c][1]] : null;
 export const intervalOf = (b, c) => FIELDS[c] ? b[FIELDS[c][0]] : null;
@@ -145,24 +163,36 @@ export const withBaseline = (b, c, v) => FIELDS[c] ? { ...b, [FIELDS[c][1]]: v }
 export const withInterval = (b, c, v) => FIELDS[c] ? { ...b, [FIELDS[c][0]]: v } : b;
 /** Interwały wpisane przez użytkownika, a w pustych polach zalecenia dla modelu. */
 export function withIntervals(bike, typed, level) {
-  const rec = Object.fromEntries(serviceProfile(bike, level).tasks.map(t => [t.category, t.everyMth]));
+  const rec = advised(bike, level);
   return Object.entries(typed).reduce((b, [c, text]) => { const v = parseMth(text), use = v > 0 ? v : rec[c]; return use ? withInterval(b, c, use) : b; }, bike);
 }
 /** Decyduje najpóźniejszy serwis danej kategorii, więc uzupełnianie starej historii nie cofa terminu. */
-export const afterService = (b, s, history) => baselineOf(b, s.category) == null ? b : withBaseline(b, s.category, Math.max(s.hours, ...history.filter(x => x.bikeId === b.id && x.category === s.category).map(x => x.hours)));
-export function afterRemoval(b, s, remaining) { if (baselineOf(b, s.category) !== s.hours) return b; const left = remaining.filter(x => x.bikeId === b.id && x.category === s.category).map(x => x.hours); return left.length ? withBaseline(b, s.category, Math.max(...left)) : b; }
+export const afterService = (bike, s, history) => countersOf(s).reduce((b, c) => baselineOf(b, c) == null ? b : withBaseline(b, c, Math.max(s.hours, ...history.filter(x => x.bikeId === b.id && covers(x, c)).map(x => x.hours))), bike);
+export const afterRemoval = (bike, s, remaining) => countersOf(s).reduce((b, c) => { if (baselineOf(b, c) !== s.hours) return b; const left = remaining.filter(x => x.bikeId === b.id && covers(x, c)).map(x => x.hours); return left.length ? withBaseline(b, c, Math.max(...left)) : b; }, bike);
 
 export const OVERDUE = 'OVERDUE', SOON = 'SOON', OK = 'OK', UNKNOWN = 'UNKNOWN';
 export function servicePlan(bike, services, threshold, level, now = new Date()) {
   const day = d => Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86400000, max = a => a.length ? a.reduce((x, y) => y > x ? y : x) : null;
-  return serviceProfile(bike, level).tasks.map(task => {
-    const entries = services.filter(s => s.bikeId === bike.id && s.category === task.category), base = baselineOf(bike, task.category), lastHours = base ?? max(entries.map(e => e.hours));
+  const one = task => {
+    if (task.subs) {
+      // Termin wyznacza to, co wypada wcześniej: tłok albo korba. Cylinder mierzy się przy tłoku.
+      const parts = task.subs.map(one), [piston, , crank] = parts, lead = crank.leftMth < piston.leftMth ? crank : piston;
+      return { ...lead, task, parts, tooLong: false };
+    }
+    const entries = services.filter(s => s.bikeId === bike.id && covers(s, task.category)), base = baselineOf(bike, task.category), lastHours = base ?? max(entries.map(e => e.hours));
     const lastDate = max((base == null ? entries : entries.filter(e => e.hours === base)).map(e => parseServiceDate(e.date)).filter(Boolean));
-    const interval = intervalOf(bike, task.category) ?? task.everyMth, leftMth = interval != null && lastHours != null ? lastHours + interval - bike.hours : null;
+    const interval = task.category === 'Stan cylindra' ? null : intervalOf(bike, task.category) ?? task.everyMth, leftMth = interval != null && lastHours != null ? lastHours + interval - bike.hours : null;
     let leftDays = null; if (task.everyMonths && lastDate) { const due = new Date(lastDate.getFullYear(), lastDate.getMonth() + task.everyMonths, 1); due.setDate(Math.min(lastDate.getDate(), new Date(due.getFullYear(), due.getMonth() + 1, 0).getDate())); leftDays = day(due) - day(now); }
     const state = leftMth == null && leftDays == null ? UNKNOWN : (leftMth ?? 0) < 0 || (leftDays ?? 0) < 0 ? OVERDUE : leftMth != null && leftMth <= threshold || leftDays != null && leftDays <= 30 ? SOON : OK;
     return { task, state, interval, lastHours, lastDate, leftMth, leftDays, tooLong: interval != null && task.everyMth != null && interval > task.everyMth, urgency: Math.min(leftMth ?? Infinity, leftDays == null ? Infinity : leftDays / 10) };
-  }).sort((a, b) => (a.state === UNKNOWN) - (b.state === UNKNOWN) || (a.urgency === b.urgency ? 0 : a.urgency - b.urgency));
+  };
+  return serviceProfile(bike, level).tasks.map(one).sort((a, b) => (a.state === UNKNOWN) - (b.state === UNKNOWN) || (a.urgency === b.urgency ? 0 : a.urgency - b.urgency));
+}
+
+/** Co zrobić z korbą przy wymianie tłoka na liczniku next (domyślnie w jego terminie): 'NOW' termin już minie, 'EARLY' nie dotrwa do następnej, 'CHECK' wystarczy sprawdzić; at to jej własny termin. */
+export function crankAdvice(bike, [piston, , crank], next = Math.max(bike.hours, piston.lastHours + piston.interval)) {
+  const at = crank.lastHours + crank.interval;
+  return { at, what: at <= next ? 'NOW' : at < next + piston.interval ? 'EARLY' : 'CHECK' };
 }
 
 const KTM_CDN = 'https://azwecdnepstoragewebsiteuploads.azureedge.net/', CAPACITIES = [50, 65, 85, 110, 125, 150, 200, 250, 300, 350, 400, 450, 500];
@@ -174,13 +204,17 @@ export function capacityClass(bike) {
 const e = (mth, sport = mth, months = null, text = null) => ({ mth, sport, months, text });
 /** Instrukcje mają najwyżej dwie kolumny; poziomy pośrednie leżą między nimi, w dół do 0,5 mth. */
 const forLevel = (d, level) => d.mth == null || d.mth === d.sport ? d.mth : Math.floor((d.mth + (d.sport - d.mth) * LEVELS.find(l => l.id === level).sport) * 2) / 2;
+export const PCT_MAX = 50;
+export const pctOf = bike => Math.max(-PCT_MAX, Math.min(PCT_MAX, Math.round(+bike.pct || 0)));
+/** Termin przesunięty o procent wybrany przez użytkownika, w dół do 0,5 mth. */
+const shifted = (mth, pct) => mth == null || !pct ? mth : Math.max(.5, Math.floor(mth * 2 * (100 + pct) / 100) / 2);
 // Wartości przepisane z tabel serwisowych instrukcji obsługi; druga liczba to „when used for motorsports”.
 const carb2T = { 'Olej': e(20), 'Filtr powietrza': e(20), 'Świeca': e(20), 'Napęd': e(20), 'Przegląd okresowy': e(20), 'Tłumik': e(20), 'Zawór wydechowy': e(40), 'Sprzęgło': e(40), 'Zawieszenie': e(40), 'Łożysko wahacza': e(40), 'Rozrusznik': e(40), 'Tłok': e(80, 40), 'Stan cylindra': e(80, 40), 'Korba': e(80, 40), 'Łożyska silnika': e(80, 40), 'Gaźnik': e(80, 40, 12) };
 const injected2T = { 'Olej': e(40), 'Filtr powietrza': e(20, 10), 'Świeca': e(40), 'Napęd': e(20, 10), 'Przegląd okresowy': e(20, 10), 'Tłumik': e(20), 'Zawór wydechowy': e(40, 10), 'Sprzęgło': e(40, 10), 'Zawieszenie': e(40), 'Łożysko wahacza': e(20), 'Rozrusznik': e(80, 40), 'Filtr paliwa': e(80, 40, null, 'Wymień filtr paliwa'), 'Pompa oleju': e(80), 'Tłok': e(80, 40), 'Stan cylindra': e(80, 40), 'Korba': e(80, 40), 'Łożyska silnika': e(80, 40) };
 const enduro4T = { 'Olej': e(15), 'Filtr powietrza': e(15), 'Napęd': e(15), 'Przegląd okresowy': e(15), 'Filtr paliwa': e(15), 'Luzy zaworowe': e(30), 'Sprzęgło': e(30), 'Pompa wody': e(30), 'Tłumik': e(30), 'Łożysko wahacza': e(30), 'Zawieszenie': e(45), 'Tłok': e(135, 70), 'Stan cylindra': e(135, 70), 'Rozrząd': e(135, 70), 'Świeca': e(135, 70), 'Korba': e(135, 70), 'Łożyska silnika': e(135, 70) };
 const cross4T = cc => ({ 'Olej': e(10), 'Filtr powietrza': e(10), 'Napęd': e(10), 'Przegląd okresowy': e(10), 'Filtr paliwa': e(10), 'Sprzęgło': e(cc === 450 ? 10 : 20), 'Tłumik': e(20), 'Łożysko wahacza': e(20), 'Luzy zaworowe': e(30), 'Zawieszenie': e(40), 'Tłok': e(50), 'Stan cylindra': e(50), 'Świeca': e(50), 'Rozrząd': e(100), 'Korba': e(100), 'Łożyska silnika': e(100), ...(cc === 450 ? {} : { 'Pompa wody': e(30) }) });
 const betaRR2T = { 'Olej': e(30), 'Filtr powietrza': e(30), 'Napęd': e(30), 'Przegląd okresowy': e(30), 'Sprzęgło': e(30, 30, null, 'Sprawdź tarcze i sprężyny, co 90 mth wymień'), 'Świeca': e(60), 'Tłok': e(60), 'Stan cylindra': e(60), 'Zawór wydechowy': e(60), 'Korba': e(90), 'Łożyska silnika': e(90), 'Pompa wody': e(90), 'Zawieszenie': e(null) };
-const yamahaYZ250 = { 'Filtr powietrza': e(2.5), 'Napęd': e(2.5), 'Przegląd okresowy': e(2.5), 'Stan cylindra': e(2.5), 'Zawór wydechowy': e(2.5), 'Sprzęgło': e(2.5), 'Gaźnik': e(2.5), 'Świeca': e(7.5, 7.5, null, 'Oczyść i sprawdź, w razie potrzeby wymień'), 'Tłok': e(12.5, 12.5, null, 'Wymień tłok; same pierścienie co 7,5 mth'), 'Olej': e(12.5), 'Zawieszenie': e(12.5, 12.5, null, 'Wymień olej w widelcu, sprawdź amortyzator'), 'Korba': e(12.5, 12.5, null, 'Oczyść i sprawdź wał, wymień po stwierdzeniu zużycia') };
+const yamahaYZ250 = { 'Filtr powietrza': e(2.5), 'Napęd': e(2.5), 'Przegląd okresowy': e(2.5), 'Stan cylindra': e(2.5), 'Zawór wydechowy': e(2.5), 'Sprzęgło': e(2.5), 'Gaźnik': e(2.5), 'Świeca': e(7.5, 7.5, null, 'Oczyść i sprawdź, w razie potrzeby wymień'), 'Tłok': e(12.5, 12.5, null, 'Wymień tłok; same pierścienie co 7,5 mth, cylinder obejrzyj co 2,5 mth'), 'Olej': e(12.5), 'Zawieszenie': e(12.5, 12.5, null, 'Wymień olej w widelcu, sprawdź amortyzator'), 'Korba': e(12.5, 12.5, null, 'Oczyść i sprawdź wał, wymień po stwierdzeniu zużycia') };
 
 function findManual(bike) {
   const brand = brandKey(bike.brand), name = String(bike.name).toUpperCase().replace(/[- ]/g, ''), year = +(/(19|20)\d{2}/.exec(bike.year)?.[0] || 0) || null, cc = capacityClass(bike);
@@ -223,9 +257,13 @@ export function serviceProfile(bike, level) {
     if (manual?.hours === carb2T && cc != null && cc < 200) delete h['Rozrusznik'];
   }
   const tasks = [...(two ? twoStroke : fourStroke), ...common].filter(t => h[t.category]).map(t => {
-    const due = h[t.category], note = due.sport !== due.mth ? ['Styl jazdy: ' + LEVELS.map(l => `${l.label} ${mthText(forLevel(due, l.id))}`).join(', ') + ' mth.'] : [];
-    return { ...t, action: due.text || t.action, everyMth: forLevel(due, level), everyMonths: due.months, steps: [...t.steps, ...note], parts: manual?.parts[t.category] || '' };
+    const due = h[t.category], note = due.sport !== due.mth && t.category !== 'Stan cylindra' ? ['Serwisówka według stylu jazdy: ' + LEVELS.map(l => `${l.label} ${mthText(forLevel(due, l.id))}`).join(', ') + ' mth.'] : [];
+    return { ...t, action: due.text || t.action, everyMth: t.category === 'Stan cylindra' ? null : shifted(forLevel(due, level), pctOf(bike)), bookMth: forLevel(due, level), everyMonths: due.months, steps: [...t.steps, ...note], parts: manual?.parts[t.category] || '' };
   }).concat(yearly);
+  // Przy wymianie tłoka i tak zagląda się do cylindra i korby, więc plan pokazuje je razem.
+  const subs = ENGINE_PARTS.map(c => tasks.find(t => t.category === c)), at = tasks.indexOf(subs[0]);
+  tasks.splice(at, 0, { ...task(ENGINE, 'remont', ENGINE, 'Wymień tłok, zmierz cylinder, sprawdź korbę', [], two ? 'Zawór wydechowy, uszczelki, łożyska silnika' : 'Głowica, rozrząd, łożyska silnika'), everyMth: subs[0].everyMth, bookMth: subs[0].bookMth, subs });
+  for (const t of subs) tasks.splice(tasks.indexOf(t), 1);
   const levelNote = Object.values(h).every(d => d.mth === d.sport) ? 'To źródło podaje jeden termin dla każdego stylu jazdy.' : level === 1 ? 'Terminy dla zwykłej jazdy.' : level === 3 ? 'Terminy sportowe tam, gdzie źródło je podaje.' : 'Terminy pośrednie wyliczyła aplikacja ze zwykłych i sportowych.';
   if (!manual) return { source: `Plan orientacyjny ${bike.engineCycle} • ${bike.category}`, note: `Nie mam harmonogramu tego modelu. Terminy są wzorowane na KTM ${two ? 'EXC 2T' : sport ? 'SX-F' : 'EXC-F'} — porównaj je ze swoją instrukcją i w razie potrzeby zmień interwały.`, url: null, exact: false, tasks, levelNote };
   return manual.exact ? { source: `Instrukcja: ${manual.name}`, note: 'Harmonogram Twojego modelu i rocznika.', url: manual.url, exact: true, tasks, levelNote }
@@ -246,24 +284,24 @@ const common = [
 const twoStroke = [
   task('Olej', 'olej', 'Olej skrzyni biegów', 'Wymień olej', ['Spuść olej z ciepłego silnika.', 'Wyczyść korek spustowy i obejrzyj opiłki.', 'Zalej świeży olej i sprawdź szczelność.'], 'Sprzęgło'),
   task('Świeca', 'swieca', 'Świeca i fajka', 'Wymień świecę i fajkę', ['Obejrzyj starą świecę: kolor elektrody podpowie, czy mieszanka jest dobra.']),
-  task('Zawór wydechowy', 'zawor', 'Zawór wydechowy', 'Sprawdź działanie i płynność ruchu', ['Usuń nagar z klapy i kanałów.', 'Sprawdź, czy mechanizm chodzi lekko w całym zakresie.'], 'Tłok i cylinder'),
+  task('Zawór wydechowy', 'zawor', 'Zawór wydechowy', 'Sprawdź działanie i płynność ruchu', ['Usuń nagar z klapy i kanałów.', 'Sprawdź, czy mechanizm chodzi lekko w całym zakresie.'], 'Remont silnika'),
   task('Rozrusznik', 'rozrusznik', 'Napęd rozrusznika', 'Sprawdź napęd rozrusznika', ['Sprawdź zazębienie, sprzęgiełko i zębatki rozrusznika elektrycznego.']),
   task('Gaźnik', 'gaznik', 'Gaźnik', 'Sprawdź i ustaw elementy gaźnika', ['Wyczyść dysze i komorę pływakową.', 'Sprawdź iglicę, dyszę iglicy i zaworek pływaka.']),
   task('Pompa oleju', 'pompaoleju', 'Pompa oleju 2T', 'Wymień pompę oleju, wyczyść sitko', ['Dotyczy modeli z osobnym zbiornikiem oleju do mieszanki.', 'Sitko w zbiorniku oleju czyść co 40 mth.']),
-  task('Tłok', 'tlok', 'Tłok i pierścienie', 'Wymień tłok, sprawdź cylinder', ['Wymień tłok z pierścieniami, sworzniem i łożyskiem.', 'Dobierz selekcję tłoka do zmierzonego cylindra.', 'Spadek kompresji lub metaliczny stuk — nie czekaj na termin.'], 'Cylinder, zawór wydechowy, uszczelki'),
-  task('Stan cylindra', 'cylinder', 'Cylinder', 'Zmierz cylinder i obejrzyj powłokę', ['Zmierz średnicę, owalność i stożkowość.', 'Szukaj rys i ubytków powłoki; zapisz selekcję.'], 'Tłok i pierścienie'),
-  task('Korba', 'korba', 'Korbowód', 'Wymień korbowód, łożysko i czop', ['Luz korbowodu kontroluj przy każdej wymianie tłoka.'], 'Łożyska silnika, skrzynia, uszczelniacze wału'),
-  task('Łożyska silnika', 'lozyska', 'Łożyska silnika i skrzynia', 'Wymień łożyska, sprawdź skrzynię', ['Wymień łożyska silnika.', 'Sprawdź skrzynię i mechanizm zmiany biegów.'], 'Korbowód')
+  task('Tłok', 'tlok', 'Tłok i pierścienie', 'Wymień tłok', ['Wymień tłok z pierścieniami, sworzniem i łożyskiem.', 'Dobierz selekcję tłoka do zmierzonego cylindra.', 'Spadek kompresji lub metaliczny stuk — nie czekaj na termin.']),
+  task('Stan cylindra', 'cylinder', 'Cylinder', 'Zmierz cylinder i obejrzyj powłokę', ['Zmierz średnicę, owalność i stożkowość.', 'Szukaj rys i ubytków powłoki; zapisz selekcję.']),
+  task('Korba', 'korba', 'Korbowód', 'Wymień korbowód, łożysko i czop', ['Przy każdej wymianie tłoka sprawdź luz promieniowy i boczny korbowodu.', 'Wyczuwalny luz góra–dół oznacza wymianę bez czekania na termin.', 'Przy wymianie obejrzyj łożyska silnika, skrzynię i uszczelniacze wału.']),
+  task('Łożyska silnika', 'lozyska', 'Łożyska silnika i skrzynia', 'Wymień łożyska, sprawdź skrzynię', ['Wymień łożyska silnika.', 'Sprawdź skrzynię i mechanizm zmiany biegów.'], 'Remont silnika')
 ];
 const fourStroke = [
   task('Olej', 'olej', 'Olej silnikowy i filtr', 'Wymień olej i filtr, wyczyść sitka', ['Spuść olej z ciepłego silnika.', 'Wymień filtr oleju i wyczyść sitka.', 'Obejrzyj opiłki; duże lub błyszczące oznaczają kontrolę silnika.']),
   task('Luzy zaworowe', 'luzy', 'Luzy zaworowe', 'Zmierz i wyreguluj luzy', ['Mierz na zimnym silniku i zapisz wyniki.', 'Luz malejący z pomiaru na pomiar oznacza zużycie zaworu lub gniazda.', 'W nowym motocyklu sprawdź luzy także przy pierwszym przeglądzie.']),
-  task('Tłok', 'tlok', 'Tłok i pierścienie', 'Wymień tłok', ['Wymień tłok z pierścieniami i sworzniem.', 'Większe zużycie oleju lub słaba kompresja — nie czekaj na termin.'], 'Cylinder, głowica, rozrząd'),
-  task('Stan cylindra', 'cylinder', 'Cylinder', 'Zmierz cylinder i sprawdź głowicę', ['Zmierz cylinder i obejrzyj powłokę.', 'Sprawdź głowicę i jej płaskość.'], 'Tłok i pierścienie'),
+  task('Tłok', 'tlok', 'Tłok i pierścienie', 'Wymień tłok', ['Wymień tłok z pierścieniami i sworzniem.', 'Większe zużycie oleju lub słaba kompresja — nie czekaj na termin.']),
+  task('Stan cylindra', 'cylinder', 'Cylinder', 'Zmierz cylinder i sprawdź głowicę', ['Zmierz cylinder i obejrzyj powłokę.', 'Sprawdź głowicę i jej płaskość.']),
   task('Świeca', 'swieca', 'Świeca i fajka', 'Wymień świecę i fajkę'),
-  task('Rozrząd', 'rozrzad', 'Zawory i rozrząd', 'Wymień zawory, sprężyny i łańcuch rozrządu', ['Wymień zawory, sprężyny i ich gniazda.', 'Wymień łańcuch rozrządu, sprawdź wałek, dźwigienki i napinacz.'], 'Tłok i pierścienie'),
-  task('Korba', 'korba', 'Korbowód', 'Wymień korbowód, łożysko i czop', ['Wymień korbowód z łożyskiem i czopem korbowym.'], 'Łożyska silnika, pompa oleju'),
-  task('Łożyska silnika', 'lozyska', 'Łożyska silnika i smarowanie', 'Wymień łożyska i pompę ssącą oleju', ['Wymień łożyska silnika i pompę ssącą oleju.', 'Sprawdź pompę ciśnieniową, zawór regulacyjny i skrzynię.'], 'Korbowód')
+  task('Rozrząd', 'rozrzad', 'Zawory i rozrząd', 'Wymień zawory, sprężyny i łańcuch rozrządu', ['Wymień zawory, sprężyny i ich gniazda.', 'Wymień łańcuch rozrządu, sprawdź wałek, dźwigienki i napinacz.'], 'Remont silnika'),
+  task('Korba', 'korba', 'Korbowód', 'Wymień korbowód, łożysko i czop', ['Przy każdej wymianie tłoka sprawdź luz promieniowy i boczny korbowodu.', 'Wyczuwalny luz góra–dół oznacza wymianę bez czekania na termin.', 'Przy wymianie obejrzyj łożyska silnika i pompę oleju.']),
+  task('Łożyska silnika', 'lozyska', 'Łożyska silnika i smarowanie', 'Wymień łożyska i pompę ssącą oleju', ['Wymień łożyska silnika i pompę ssącą oleju.', 'Sprawdź pompę ciśnieniową, zawór regulacyjny i skrzynię.'], 'Remont silnika')
 ];
 const yearly = [
   task('Płyny hydrauliczne', 'plyny', 'Płyn hamulcowy i sprzęgła', 'Wymień płyn w obu hamulcach i sprzęgle', ['Wymień płyn hamulca przedniego i tylnego.', 'Jeśli sprzęgło jest hydrauliczne, wymień także jego płyn.', 'Użyj płynu podanego na pokrywie zbiorniczka i odpowietrz układ.'], 'Klocki i przewody hamulcowe'),

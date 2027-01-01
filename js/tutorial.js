@@ -12,7 +12,7 @@ const CHAPTERS = [
   ]],
   ['Garaż i motocykle', 'garage', 'Moje MOTO', 'Otwórz garaż', [
     ['Motocykle', '„Dodaj motocykl” dopisuje kolejny. Dotknij motocykla na liście, aby go wybrać; plan serwisu, historia i kolor aplikacji dopasują się do niego. Ołówek otwiera edycję.'],
-    ['Kafelki', 'Najbliższy serwis, stan korby i cylindra, ostatni serwis, trasy i notatki. Dotknięcie otwiera szczegóły.'],
+    ['Kafelki', 'Najbliższy serwis, ostatni serwis, remont silnika (tłok, cylinder i korba), trasy i notatki. Dotknięcie otwiera szczegóły.'],
     ['Co i kiedy', 'Przewijany pasek najpilniejszych prac przy wybranym motocyklu.']
   ]],
   ['Motogodziny (mth)', 'schedule', 'Moje MOTO', 'Otwórz garaż', [
@@ -24,8 +24,10 @@ const CHAPTERS = [
   ['Serwis', 'service', 'Najbliższy serwis', 'Otwórz plan', [
     ['Plan', 'Pokazuje, co i za ile mth zrobić. Kolor i napis mówią, czy praca jest w terminie, wkrótce czy po terminie.'],
     ['Styl jazdy', 'Od Amatora do Pro. Im ostrzej jeździsz, tym krótsze zalecane przerwy między serwisami.'],
+    ['Remont silnika', 'Tłok, cylinder i korba w jednej pozycji. Termin wyznacza to, co wypada wcześniej, a aplikacja podpowiada, czy przy wymianie tłoka wystarczy sprawdzić korbę, czy lepiej od razu ją wymienić.'],
+    ['Częściej lub rzadziej', 'Przycisk „Interwały” w planie skraca albo wydłuża wszystkie terminy motocykla o wybrany procent względem serwisówki.'],
     ['Wykonany serwis', '„Dodaj serwis” zapisuje pracę, datę, mth, koszt i notatkę, a termin liczy się od nowa. Wpisy są w zakładce „Historia”.'],
-    ['Własne terminy', 'Dotknij pracy w planie i wybierz „Popraw termin”, aby ustawić własny interwał lub ostatnie wykonanie.'],
+    ['Własne terminy', 'Dotknij pracy w planie i wybierz „Popraw termin”, aby ustawić własny interwał lub ostatnie wykonanie. Suwak na dole okna przesuwa od razu wszystkie interwały.'],
     ['Przypomnienia', 'Pokazują się na stronie głównej po otwarciu aplikacji. „mth alert” w Ustawieniach decyduje, jak wcześnie.']
   ]],
   ['Notatki i instrukcje', 'notes', 'Notatki', 'Otwórz notatki', [

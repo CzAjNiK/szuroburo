@@ -35,7 +35,7 @@ function BrandPicker({ value, onPick }) {
     ${open && html`<${Dialog} title="Wybierz markę" onDismiss=${close} actions=${html`<${Btn} kind="text" onClick=${close}>Zamknij<//>`}>${brandGroups.map(([group, brands]) => html`<b class="small accent">${group}</b>${brands.map(b => html`<button type="button" class="choice" key=${b} onClick=${() => { onPick(b); close(); }}><${Medallion} brand=${b} size=${36} ring=${1}/><span>${b}</span></button>`)}`)}<//>`}`;
 }
 const pair = (a, b) => [a, b].map(x => ({ id: x, label: x }));
-const INTERVALS = { 'Olej': 'oil', 'Filtr powietrza': 'air', 'Napęd': 'driveInterval', 'Tłok': 'pistonInterval', 'Korba': 'crankInterval', 'Stan cylindra': 'cylinderInterval', 'Zawieszenie': 'suspensionInterval' };
+const INTERVALS = { 'Olej': 'oil', 'Filtr powietrza': 'air', 'Napęd': 'driveInterval', 'Tłok': 'pistonInterval', 'Korba': 'crankInterval', 'Zawieszenie': 'suspensionInterval' };
 const typedIntervals = f => Object.fromEntries(Object.entries(INTERVALS).map(([c, k]) => [c, f[k]]));
 /** Pola formularza trzymane razem; set('pole') zwraca funkcję zmieniającą jedno z nich. */
 function useForm(initial) { const [f, setF] = useState(initial); return [f, k => v => setF(o => ({ ...o, [k]: v }))]; }
@@ -43,7 +43,7 @@ const brandOf = f => f.brand === CUSTOM_BRAND ? f.own.trim() || 'Inna' : f.brand
 const Identity = ({ f, set, own = true }) => html`<${BrandPicker} value=${f.brand} onPick=${set('brand')}/>${own && f.brand === CUSTOM_BRAND && html`<${Field} label="Wpisz własną markę" value=${f.own} onInput=${set('own')}/>`}`;
 const Num = ({ f, set, k, label }) => html`<${Field} label=${label} value=${f[k]} onInput=${set(k)} inputmode="decimal" error=${f[k].trim() !== '' && parseMth(f[k]) == null}/>`;
 
-const NUMBERS = ['oil', 'lastOil', 'air', 'lastAir', 'lastDrive', 'lastPiston', 'driveInterval', 'pistonInterval', 'crankInterval', 'lastCrank', 'cylinderInterval', 'lastCylinder', 'suspensionInterval', 'lastSuspension'];
+const NUMBERS = ['oil', 'lastOil', 'air', 'lastAir', 'lastDrive', 'lastPiston', 'driveInterval', 'pistonInterval', 'crankInterval', 'lastCrank', 'lastCylinder', 'suspensionInterval', 'lastSuspension'];
 export function BikeEditor({ bike, level, onDismiss, onSave }) {
   const isNew = !bike.name.trim(), choice = selectableBrand(bike.brand);
   const [f, set] = useForm(() => ({ ...bike, hours: hours(bike.hours), brand: choice, own: choice === CUSTOM_BRAND ? bike.brand : '', ...Object.fromEntries(NUMBERS.map(k => [k, isNew ? '' : hours(bike[k])])) })), num = (k, label) => html`<${Num} f=${f} set=${set} k=${k} label=${label}/>`;
@@ -56,14 +56,14 @@ export function BikeEditor({ bike, level, onDismiss, onSave }) {
     <${Field} label="Model" value=${f.name} onInput=${set('name')}/>${isNew && html`<p class="small muted">Puste interwały = zalecane dla modelu. Puste „ostatnio” = wykonane przy obecnym stanie licznika.</p>`}
     <${Select} label="Kategoria" value=${f.category} options=${pair('Enduro', 'Cross')} onChange=${set('category')}/><${Select} label="Cykl silnika" value=${f.engineCycle} options=${pair('2T', '4T')} onChange=${set('engineCycle')}/><${Identity} f=${f} set=${set}/>
     <${Field} label="Rocznik" value=${f.year} onInput=${set('year')} inputmode="numeric"/><${Field} label="Pojemność cc" value=${f.cc} onInput=${set('cc')} inputmode="numeric"/>${num('hours', 'Obecne mth moto (od nowości)')}
-    ${num('oil', 'Interwał oleju mth')}${num('lastOil', 'Ostatni olej mth')}${num('air', 'Interwał filtra mth')}${num('lastAir', 'Ostatni filtr mth')}${num('lastDrive', 'Ostatni napęd mth')}${num('lastPiston', 'Ostatni tłok mth')}${num('driveInterval', 'Interwał napędu mth')}${num('pistonInterval', 'Interwał tłoka mth')}<hr/>
-    <b class="title accent">Korba</b>${num('crankInterval', 'Interwał korby mth')}${num('lastCrank', 'Ostatnia korba mth')}<${Field} label="Notatka korby" value=${f.crankNote} onInput=${set('crankNote')}/><hr/>
-    <b class="title accent">Stan cylindra</b>${num('cylinderInterval', 'Interwał kontroli mth')}${num('lastCylinder', 'Ostatnia kontrola mth')}<${Select} label="Powłoka" value=${f.cylinderCoating} options=${COATINGS} onChange=${set('cylinderCoating')}/><${Select} label="Selekcja" value=${f.pistonSelection} options=${SELECTIONS} onChange=${set('pistonSelection')}/><${Field} label="Pomiar / notatka" value=${f.cylinderNote} onInput=${set('cylinderNote')}/><hr/>
+    ${num('oil', 'Interwał oleju mth')}${num('lastOil', 'Ostatni olej mth')}${num('air', 'Interwał filtra mth')}${num('lastAir', 'Ostatni filtr mth')}${num('lastDrive', 'Ostatni napęd mth')}${num('driveInterval', 'Interwał napędu mth')}<hr/>
+    <b class="title accent">Remont silnika: tłok, cylinder, korba</b>${num('pistonInterval', 'Interwał tłoka mth')}${num('lastPiston', 'Ostatni tłok mth')}${num('crankInterval', 'Interwał korby mth')}${num('lastCrank', 'Ostatnia korba mth')}<${Field} label="Luz / notatka o korbie" value=${f.crankNote} onInput=${set('crankNote')}/>
+    ${num('lastCylinder', 'Ostatni pomiar cylindra mth')}<${Select} label="Powłoka cylindra" value=${f.cylinderCoating} options=${COATINGS} onChange=${set('cylinderCoating')}/><${Select} label="Selekcja cylindra / tłoka" value=${f.pistonSelection} options=${SELECTIONS} onChange=${set('pistonSelection')}/><${Field} label="Pomiar cylindra" value=${f.cylinderNote} onInput=${set('cylinderNote')}/><hr/>
     <b class="title accent">Zawieszenie</b>${num('suspensionInterval', 'Interwał serwisu mth')}${num('lastSuspension', 'Ostatni serwis mth')}<//>`;
 }
 
-const AGO = { lastOil: 'Olej: ile mth temu wykonano', lastAir: 'Filtr: ile mth temu wykonano', lastPiston: 'Tłok: ile mth temu wykonano', lastCylinder: 'Kontrola cylindra: ile mth temu', lastCrank: 'Korba: ile mth temu wykonano', lastDrive: 'Napęd: ile mth temu wykonano', lastSuspension: 'Zawieszenie: ile mth temu wykonano' };
-const EVERY = { oil: 'Interwał oleju (mth)', air: 'Interwał filtra powietrza (mth)', crankInterval: 'Interwał korby (mth)', driveInterval: 'Interwał napędu (mth)', pistonInterval: 'Interwał tłoka (mth)', cylinderInterval: 'Interwał kontroli cylindra (mth)', suspensionInterval: 'Interwał serwisu zawieszenia (mth)' };
+const AGO = { lastOil: 'Olej: ile mth temu wykonano', lastAir: 'Filtr: ile mth temu wykonano', lastPiston: 'Tłok: ile mth temu wymieniono', lastCylinder: 'Cylinder: ile mth temu zmierzono', lastCrank: 'Korba: ile mth temu wymieniono', lastDrive: 'Napęd: ile mth temu wykonano', lastSuspension: 'Zawieszenie: ile mth temu wykonano' };
+const EVERY = { oil: 'Interwał oleju (mth)', air: 'Interwał filtra powietrza (mth)', crankInterval: 'Interwał korby (mth)', driveInterval: 'Interwał napędu (mth)', pistonInterval: 'Interwał tłoka (mth)', suspensionInterval: 'Interwał serwisu zawieszenia (mth)' };
 const blank = o => Object.fromEntries(Object.keys(o).map(k => [k, '']));
 /** Kreator początkowy. onSave dostaje zmianę danych garażu. */
 export function Onboarding({ data, id, base, onSkip, onSave }) {

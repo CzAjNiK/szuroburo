@@ -55,7 +55,7 @@ const signArt = (name, size) => drawing(`sign:${name}:${size}`, size, size, g =>
 /** Górki są mniejsze od reszty ikon i rosną z wysokością. */
 const PEAK_SIZES = [16, 19, 23], PEAK_GAP = 44;
 const emojiArt = (text, size) => drawing(`emoji:${text}:${size}`, size + 4, size + 4, g => { g.font = `${size}px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = '#000'; g.fillText(text, size / 2 + 2, size / 2 + 3); });
-const placeArt = (type, size) => type.id === 'lodge' ? signArt(type.icon, size) : drawing(`place:${type.id}:${size}`, size, size, g => { disc(g, size / 2, size / 2, size / 2, '#fff'); disc(g, size / 2, size / 2, size / 2 * .89, type.color); icon(g, type.icon, size * .24, size * .24, size * .52, '#fff'); });
+export const placeArt = (type, size) => type.id === 'lodge' ? signArt(type.icon, size) : drawing(`place:${type.id}:${size}`, size, size, g => { disc(g, size / 2, size / 2, size / 2, '#fff'); disc(g, size / 2, size / 2, size / 2 * .89, type.color); icon(g, type.icon, size * .24, size * .24, size * .52, '#fff'); });
 const dotArt = (color, size) => drawing(`dot:${color}:${size}`, size + 2, size + 2, g => { disc(g, size / 2 + 1, size / 2 + 1, size / 2, '#fff'); disc(g, size / 2 + 1, size / 2 + 1, size / 2 - 2.5, color); });
 /** Trasa potwierdzona do nawigowania. */
 const APPROVED = '#22C55E', APPROVED_EDGE = '#E03131';

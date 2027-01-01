@@ -22,7 +22,7 @@ export const TileCache = {
     })().catch(() => { }).finally(() => { trimming = null; });
   }
 };
-async function tile(url, signal) {
+export async function tile(url, signal) {
   const [layer, z, x, y] = url.slice(5).split('/'), key = `${layer}/${z}/${x}/${y}`;
   const old = await tx('tiles', 'readonly', s => req(s.get(key))).catch(() => null);
   if (old && Date.now() - old.at < FRESH) return old.data;

@@ -20,6 +20,7 @@ const MESSAGES = {
   group_exists: 'Ekipa już istnieje. Poproś admina o kod zaproszenia.', not_admin: 'Tę zmianę może zrobić tylko admin ekipy.', not_member: 'Nie należysz już do tej ekipy.',
   PGRST202: 'Serwer ekipy nie jest jeszcze przygotowany: uruchom najnowszy plik z supabase/migrations.', PGRST205: 'Serwer ekipy nie jest jeszcze przygotowany: uruchom najnowszy plik z supabase/migrations.',
   guest: 'Rodzic i Widz tylko oglądają mapę ekipy.', last_admin: 'To jedyny admin. Najpierw daj tę rangę komuś innemu.', no_person: 'Tej osoby nie ma już w ekipie albo ma inną rangę. Odśwież listę.', no_watch: 'Nie da się tego ustawić. Odśwież listę osób.',
+  blocked: 'To konto zostało zablokowane przez admina aplikacji.', own_account: 'Konta admina aplikacji nie da się zablokować.',
   not_app_admin: 'To może zrobić tylko admin aplikacji.', no_crew: 'Tej ekipy już nie ma. Odśwież listę.', own_crew: 'Własnej ekipy nie usuniesz stąd. Użyj „Opuść ekipę”.',
   no_result: 'Tego wyniku już nie ma w rankingu.', no_place: 'Tego miejsca już nie ma na mapie.', photo_taken: 'To miejsce ma już zdjęcie.',
   'Bucket not found': 'Serwer nie przyjmuje jeszcze zdjęć: uruchom najnowszy plik z supabase/migrations.', NoSuchBucket: 'Serwer nie przyjmuje jeszcze zdjęć: uruchom najnowszy plik z supabase/migrations.',
@@ -154,6 +155,8 @@ export const api = {
   /** Ostatnia pozycja na mapie ekipy; age i left to sekundy: ile minęło od pomiaru i ile jeszcze ma być widoczna. */
   sharePosition: (s, fix, heading, age, left) => rpc(s, 'share_position', { p_lat: fix.pos.lat, p_lon: fix.pos.lon, p_accuracy: Math.min(100000, Math.max(0, fix.accuracy || 0)), p_heading: heading, p_age: age, p_left: left }),
   stopSharing: s => rpc(s, 'stop_sharing', {}),
+  /** Mówi serwerowi, że aplikacja jest na ekranie; zwraca osoby z ekipy, które też ją mają otwartą. */
+  here: async (s, app) => { const a = await rpc(s, 'i_am_here', { p_app: app }); return Array.isArray(a) ? a : []; },
   positions: async s => { const a = await rpc(s, 'crew_positions_now', {}); return Array.isArray(a) ? a : []; },
   /** Panel admina aplikacji: inne ekipy albo null, gdy to nie admin aplikacji. */
   appCrews: s => rpc(s, 'app_crews', {}),
@@ -164,6 +167,14 @@ export const api = {
   appDeleteCrew: (s, crew) => rpc(s, 'app_delete_crew', { crew }),
   appUpdatePlace: (s, place, name, note) => rpc(s, 'app_update_place', { place, new_name: name, note }),
   appDeletePlace: (s, place) => rpc(s, 'app_delete_place', { place }),
+  /** Liczby, osoby, usunięte miejsca i dziennik; starsza baza tego nie ma. */
+  appOverview: s => rpc(s, 'app_overview', {}).catch(e => { if (e.status === 404) return null; throw e; }),
+  appCreateCrew: (s, name) => rpc(s, 'app_create_crew', { crew_name: name }),
+  appCreateInvite: (s, crew) => rpc(s, 'app_create_invite', { crew }),
+  appBlock: (s, person, lock) => rpc(s, 'app_block', { person, lock }),
+  appRestorePlace: (s, place) => rpc(s, 'app_restore_place', { place }),
+  /** Zablokowane konto wygląda jak konto bez ekipy, więc ekran konta pyta o to osobno. */
+  amBlocked: s => rpc(s, 'am_blocked', {}).then(v => v === true, () => false),
   leaveCrew: (s, id) => rpc(s, 'leave_group', { target_group: id }),
   deleteAccount: s => rpc(s, 'delete_account', {}),
   /** Surowe dane mapy; w tej samej postaci trafiają do pamięci offline. */

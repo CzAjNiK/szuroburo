@@ -8,6 +8,7 @@ import { ride } from './ride.js';
 import { crew, READY, LOADING } from './crew.js';
 import { gps, askGps, isIos } from './sensors.js';
 import { Face, GuideButtons } from './places.js';
+import { VERSION } from '../config.js';
 
 const AUTO_HOURS = 3, PAUSE = 12 * 3600000;
 const HOUR = 3600000, MAX = 8 * HOUR, EVERY = 4500, RETRY = 20000, IDLE = 120000, MOVED = 25, STEP = 8, LIVE = 5000, CALM = 20000;
@@ -86,6 +87,21 @@ async function send(s, fix, now) {
   }
   changed();
 }
+const HERE = 60000, HERE_TTL = 150000; let hereAt = 0, hereFor = '', heard = null, heardAt = 0;
+/** Co minutę, gdy aplikacja jest na ekranie, bez pozycji. Baza bez tej funkcji: pytamy ponownie dopiero po godzinie. */
+async function sayHere(now) {
+  const user = account.stored()?.userId; if (!user) { heard = null; hereFor = ''; return; } if (user === hereFor && now - hereAt < HERE) return;
+  if (user !== hereFor) heard = null; hereFor = user; hereAt = now;
+  try { const list = await account.with(s => api.here(s, VERSION)); if (account.stored()?.userId !== user) return; heard = new Set(list); heardAt = Date.now(); changed(); } catch (e) { if (e.status === 404) hereAt = now + 59 * HERE; }
+}
+/** Kropka przy osobie: 'on' udostępnia pozycję, 'app' ma otwartą aplikację, 'off' jest offline, 'none' oznacza, że tego nie wiemy. Gość widzi tylko osoby, które się na to zgodziły. */
+export function statusOf(m, me, watch, guest) {
+  if (m.userId === me) return share.on ? 'on' : 'app';
+  const p = share.people.find(p => p.id === m.userId); if (p && presence(p).online) return 'on';
+  if (!heard || Date.now() - heardAt > HERE_TTL || guest && !watch?.some(w => w.rider === m.userId && w.guest === me && w.allowed)) return 'none';
+  return heard.has(m.userId) ? 'app' : 'off';
+}
+export const STATUS = { on: 'Udostępnia pozycję', app: 'Ma otwartą aplikację', off: 'Offline', none: 'Stan nieznany' };
 async function fetchPeople() {
   const user = account.stored()?.userId; if (!user) { others = []; owner = ''; return; } asking = true; asked = Date.now();
   try {
@@ -97,7 +113,7 @@ async function fetchPeople() {
   } catch (e) { if (e.status === 404) others = []; } finally { asking = false; changed(); }
 }
 function pulse() {
-  if (!configured || document.hidden) return; const now = Date.now(), raw = sharing.get();
+  if (!configured || document.hidden) return; const now = Date.now(), raw = sharing.get(); sayHere(now);
   if (raw && !state()) { sharing.set(null); last = null; ride.sync(); if (raw.user === account.stored()?.userId && !raw.stop) { toast('Koniec udostępniania pozycji', true); account.with(api.stopSharing).catch(() => { }); } }
   // Na postoju GPS nie podaje kierunku, więc zostaje ostatni znany.
   if (ride.fix?.bearing != null) heading = ride.fix.bearing;
@@ -112,7 +128,7 @@ function pulse() {
 }
 ride.needsGps = () => share.on;
 setInterval(pulse, 1000); addEventListener('online', () => { tried = 0; pulse(); });
-addEventListener('visibilitychange', () => { if (!document.hidden) { asked = 0; pulse(); } });
+addEventListener('visibilitychange', () => { if (!document.hidden) { asked = 0; if (hereAt <= Date.now()) hereAt = 0; pulse(); } });
 
 /** Znaczniki dla mapy: motocykl w kolorze marki, podpis z nickiem i wiekiem pozycji. */
 export const crewMarks = list => list.map(p => { const age = Date.now() - p.at, b = bikes.get(p.id), s = presence(p); return { icon: p.icon, color: p.icon !== 'moto' ? '#4C8DFF' : b ? brandAccent(b.brand).primary : '#868E96', heading: p.heading, id: p.id, nick: p.nick, pos: p.pos, old: age > 600000, online: s.online, label: `${p.nick} • ${s.rides ? 'jeździ' : s.online ? 'online' : ageText(age)}` }; });

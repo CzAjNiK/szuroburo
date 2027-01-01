@@ -111,7 +111,7 @@ export const crew = {
   }, done),
   async delete(p, done) {
     if (p.pending) { await queue.cancel(p.id); queued(); return done?.(); }
-    work(async s => { await api.deletePlace(s, p); if (p.trackPath) await api.deleteTrack(s, p.trackPath).catch(() => { }); if (p.photo?.path) await api.discardPhoto(s, p.photo.path).catch(() => { }); }, done);
+    work(async s => { await api.deletePlace(s, p); /* Ślad i zdjęcie zostają w magazynie, żeby admin aplikacji mógł przywrócić miejsce. */ }, done);
   },
   /** Zapisuje fragment trasy jako miejsce i wysyła je, gdy jest zasięg. Własny przejazd od razu liczy się autorowi. */
   async publish(record, type, name, description, range, done) {

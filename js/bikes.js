@@ -1,5 +1,6 @@
 // Motocykle: medalion marki, panel aktywnego motocykla, edycja i kreator. Odpowiedniki: MainActivity.kt, BrandLogo.kt, MotorcycleArt.kt
-import { html, useState, Btn, Field, Select, Dialog } from './ui.js';
+import { html, useState, Btn, Field, Select, Dialog, Fot } from './ui.js';
+import { photo } from './photos.js';
 import { brandGroups, brandKey, selectableBrand, CUSTOM_BRAND, hours, parseMth, today, nextId, withIntervals, levelFrom } from './garage.js';
 import { LevelPicker, COATINGS, SELECTIONS } from './service.js';
 
@@ -26,7 +27,7 @@ export function Medallion({ brand, size, ring = 2, enduro }) {
     : html`<svg viewBox="0 0 100 100" role="img" aria-label=${`Ilustracja motocykla ${brand}`} dangerouslySetInnerHTML=${{ __html: art(brand || '', enduro) }}/>`}</span>`;
 }
 /** Panel aktywnego motocykla z medalionem marki wystającym nad kartę; dotknięcie otwiera edycję. */
-export const BikeHero = ({ bike, driver, onMth, onClick }) => html`<div class="hero"><${Medallion} brand=${bike.brand} size=${116} ring=${3} enduro=${bike.category === 'Enduro'}/><button type="button" class="plain" aria-label=${`Edytuj ${bike.brand} ${bike.name}`} onClick=${onClick}><b class="big">${bike.brand} ${bike.name}</b><small class="muted">${[bike.year, bike.cc && `${bike.cc} cc`, bike.category, bike.engineCycle, driver].filter(Boolean).join(' • ')}</small><b class="huge accent">${hours(bike.hours)} mth</b></button><${Btn} kind="tonal" icon="schedule" onClick=${onMth}>Aktualizuj mth<//></div>`;
+export const BikeHero = ({ bike, driver, onMth, onClick }) => html`<div class="hero"><${Fot} photo=${photo('skok')}/><${Medallion} brand=${bike.brand} size=${116} ring=${3} enduro=${bike.category === 'Enduro'}/><button type="button" class="plain" aria-label=${`Edytuj ${bike.brand} ${bike.name}`} onClick=${onClick}><b class="big">${bike.brand} ${bike.name}</b><small class="muted">${[bike.year, bike.cc && `${bike.cc} cc`, bike.category, bike.engineCycle, driver].filter(Boolean).join(' • ')}</small><b class="huge accent">${hours(bike.hours)} mth</b></button><${Btn} kind="tonal" icon="schedule" onClick=${onMth}>Aktualizuj mth<//></div>`;
 
 function BrandPicker({ value, onPick }) {
   const [open, setOpen] = useState(false), close = () => setOpen(false);

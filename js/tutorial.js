@@ -73,6 +73,7 @@ const CHAPTERS = [
     ['Pokaż mnie ekipie', 'Ikona osoby na mapie włącza Twoją pozycję na 1 godzinę, 3 godziny albo do końca jazdy. „Zakończ” wyłącza ją od razu.'],
     ['Włączanie z GTA MODE', 'Przy pierwszym wejściu aplikacja pyta o zgodę. Jeśli się zgodzisz, każde kolejne wejście pokazuje Cię ekipie na 3 godziny. Zmienisz to pod ikoną osoby.'],
     ['Kto jeździ', 'Kółka na dole mapy to osoby online: zielona kropka oznacza świeżą pozycję. Dotknij osoby, aby zobaczyć odległość i do niej dojechać.'],
+    ['Kropki w „Konto ekipy”', 'Zielona: osoba udostępnia pozycję. Żółta: ma otwartą aplikację, ale nie pokazuje, gdzie jest. Czerwona: offline. Szara: stan nieznany, np. gdy Rodzic lub Widz nie ma zgody na podgląd.'],
     ['Ruch i ikony', 'Jadące osoby przesuwają się po mapie na żywo z kilkusekundowym opóźnieniem. Motocykl, samochód lub pieszego wybierzesz w „Twoja ikona na mapie”.'],
     ['To nie jest wzywanie pomocy', 'Bez zasięgu widać ostatnie znane miejsce. Na iPhonie pozycja idzie tylko przy włączonym ekranie i otwartej aplikacji.']
   ]],
@@ -80,8 +81,8 @@ const CHAPTERS = [
     ['Dołączanie', 'Załóż konto, wpisz kod od admina i wybierz rangę. Możesz też założyć własną ekipę.'],
     ['Jeżdżący i Dziecko', 'Mają pełny dostęp do mapy ekipy. Dziecko nie ma czatu, chyba że admin go włączy.'],
     ['Rodzic i Widz', 'Oglądają mapę bez dodawania i bez czatu. Pozycję danej osoby widzą dopiero po jej zgodzie: proszą o nią w „Podgląd pozycji”, a zgodę można cofnąć w każdej chwili.'],
-    ['Admin', 'Tworzy kody, także osobne dla gości, zmienia rangi po dotknięciu osoby i może ją usunąć z ekipy.'],
-    ['Admin aplikacji', '„Admin aplikacji” na dole ekranu „Konto ekipy” ma tylko osoba prowadząca aplikację. Zmienia nazwy innych ekip, ich rangi, osoby i miejsca na mapie, ale nie widzi czatu ani pozycji. Tylko ona wydaje też nowe wersje na Androida.'],
+    ['Admin', 'Tworzy kody, także osobne dla gości, zmienia rangi po dotknięciu osoby i może ją usunąć z ekipy. Poprawia i usuwa też wszystkie miejsca ekipy na mapie. Jest nim osoba, która założyła ekipę, i każdy, komu nada tę rangę.'],
+    ['Admin aplikacji', '„Admin aplikacji” na dole ekranu „Konto ekipy” ma tylko osoba prowadząca aplikację. Zmienia nazwy innych ekip, ich rangi, osoby i miejsca na mapie. Zakłada też ekipę z kodem dla kogoś, blokuje konta, przywraca usunięte miejsca i widzi, kiedy i w jakiej wersji ktoś ostatnio miał otwartą aplikację. Nie widzi czatu ani pozycji innych ekip. Tylko ona wydaje też nowe wersje na Androida.'],
     ['Karta osoby', 'Avatar, motocykl, styl jazdy i liczba dodanych miejsc. Swój avatar zmienisz, dotykając go.']
   ]],
   ['Czat ekipy', 'chat', 'Konto ekipy', 'Otwórz konto', [

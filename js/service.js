@@ -1,5 +1,5 @@
 // Plan serwisowy, historia i notatki. Odpowiedniki: ServiceScreens.kt i NotesScreen.kt
-import { html, useState, useMemo, useBack, Icon, Btn, IconBtn, Field, Select, Progress, Dialog, Confirm, SectionHeader, EmptyState, Card, openLink, COLORS } from './ui.js';
+import { html, useState, useMemo, useBack, Icon, Btn, IconBtn, Field, Select, Progress, Dialog, Confirm, SectionHeader, EmptyState, Card, openLink, COLORS, Fot } from './ui.js';
 import { hours, mthText, parseMth, dateText, today, parseServiceDate, serviceProfile, baselineOf, LEVELS, levelName, levelChanges, levelFrom, OVERDUE, SOON, OK, UNKNOWN } from './garage.js';
 import { stampText } from './gta.js';
 
@@ -31,7 +31,7 @@ export function ServicePlanScreen({ bike, level, plan, highlight, onOpen, onAdd,
     ${unknown.length > 0 && html`<${Card} onClick=${() => setUnfolded(!unfolded)}><b>Bez terminu: ${unknown.length}</b><small class="muted">Brakuje daty lub mth ostatniego wykonania. ${unfolded ? 'Dotknij, aby zwinąć.' : 'Dotknij, aby zobaczyć i uzupełnić.'}</small><//>${unfolded && rows(unknown)}`}`;
 }
 /** Podpowiedzi na stronie głównej: co i kiedy, od najpilniejszych. */
-export const ServiceHint = ({ item, onClick }) => html`<${Card} class="hint" onClick=${onClick}><b class="small line" style=${{ color: item.state === OK ? 'var(--accent)' : stateColor(item.state) }}>${item.state === UNKNOWN ? `${capital(everyLabel(item.task, item.interval))} • brak wpisu` : dueLabel(item)}</b><b class="line">${item.task.title}</b><small class="muted two-lines">${item.task.action}</small><//>`;
+export const ServiceHint = ({ item, onClick, photo }) => html`<${Card} class="hint" onClick=${onClick}><${Fot} photo=${photo}/><b class="small line" style=${{ color: item.state === OK ? 'var(--accent)' : stateColor(item.state) }}>${item.state === UNKNOWN ? `${capital(everyLabel(item.task, item.interval))} • brak wpisu` : dueLabel(item)}</b><b class="line">${item.task.title}</b><small class="muted two-lines">${item.task.action}</small><//>`;
 
 export function ServiceDetail({ bike, item, onDone, onCorrect, onDismiss }) {
   const [correcting, setCorrecting] = useState(false), { task, interval } = item, recommended = everyLabel(task);

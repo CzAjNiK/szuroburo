@@ -73,7 +73,9 @@ export const Stars = ({ value, onPick, size = 20 }) => html`<span class="stars" 
 
 export const SectionHeader = ({ title, subtitle }) => html`<header class="section"><h1>${title}</h1><p>${subtitle}</p></header>`;
 /** Kafelek: ikona i tytuł, wyróżniona wartość, krótki opis. */
-export const HubTile = ({ title, icon, headline, detail, color, onClick }) => html`<button type="button" class="tile" onClick=${onClick}><span class="tiletitle"><${Icon} name=${icon} size=${16}/>${title}</span><b style=${{ color }}>${headline}</b>${detail && html`<small>${detail}</small>`}</button>`;
+/** Zdjęcie w tle karty; jest ozdobą, więc czytnik ekranu je pomija. */
+export const Fot = ({ photo }) => photo && html`<i class="fot" aria-hidden="true" style=${{ backgroundImage: `url(img/foto/${photo.file}.webp)`, backgroundPosition: photo.at }}/>`;
+export const HubTile = ({ title, icon, headline, detail, color, onClick, photo, class: c, children }) => html`<button type="button" class=${cx('tile', c)} onClick=${onClick}><${Fot} photo=${photo}/>${children}<span class="tiletitle"><${Icon} name=${icon} size=${16}/>${title}</span><b style=${{ color }}>${headline}</b>${detail && html`<small>${detail}</small>`}</button>`;
 export const EmptyState = ({ icon, title, detail }) => html`<div class="empty"><${Icon} name=${icon} size=${40}/><b>${title}</b><p>${detail}</p></div>`;
 export const Card = ({ children, onClick, class: c, style }) => onClick ? html`<button type="button" class=${cx('card', c)} onClick=${onClick} style=${style}>${children}</button>` : html`<div class=${cx('card', c)} style=${style}>${children}</div>`;
 export function Toasts() { useApp(); return html`<div class="toasts" aria-live="polite">${toasts.map(t => html`<div key=${t.id}>${t.text}</div>`)}</div>`; }

@@ -87,6 +87,7 @@ export function SettingsScreen({ data, recording, onDriver, onLevel, onAccount, 
 
 /** [wersja, ...zmiany] od najnowszej; nowe dopisuj na początku, a wydanych nie zmieniaj, bo okno po aktualizacji pokazuje wpisy nad ostatnio widzianym. */
 const OLDER = 'Wcześniejsze wersje', NEWS = [
+  ['2.9.8', 'Podczas rysowania mapę przesuwasz i przybliżasz dwoma palcami, bez przerywania rysowania'],
   ['2.9.7', 'Pomarańczowe ślady na mapie są grubsze i lepiej widoczne'],
   ['2.9.6', 'Potwierdzona trasa nie zasłania już szlaków i zielonych dróg. Tam, gdzie biegnie tą samą drogą, chowa się pod nią, na śladzie z mapy ekipy widać ją jako szare kreski, a własną linię ma tylko na nowych odcinkach'],
   ['2.9.5', 'Linia prosta przy rysowaniu i poprawianiu trasy: układa się wzdłuż drogi, skraju pola, lasu lub wody albo prostopadle do nich, a planer nie prowadzi jej naokoło. Dotychczasowa kreska nazywa się teraz „Kręta”', 'Kręta kreska z włączonym „Przyklejaj” trzyma się też skraju pól i lasów, a nie tylko dróg', 'Planer w trybie „Dowolnie” nie prowadzi już naokoło między Twoimi punktami: gdy objazd byłby dużo dłuższy, łączy je wprost, także przez bród, błoto, pole i las, i ostrzega o przeszkodzie', 'Usuwanie trasy prosto z jej podglądu na mapie'],

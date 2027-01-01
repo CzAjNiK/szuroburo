@@ -377,9 +377,9 @@ export function Compass({ map, onTurn }) {
   useEffect(() => { if (!map) return; const m = map.map, read = () => setTurn(Math.round(m.getBearing())); m.on('rotate', read); read(); return () => { m.off('rotate', read); }; }, [map]);
   return (onTurn || turn !== 0) && html`<${MapButton} label=${onTurn ? settings.northUp ? 'Obracaj mapę w kierunku jazdy' : 'Ustaw północ u góry na stałe' : 'Ustaw północ u góry'} onClick=${() => onTurn ? onTurn() : map.north()}><${Icon} name="compass" rotate=${-turn}/><//>`;
 }
-/** Warstwa nad mapą, która zamienia ruch palca na kreskę w terenie; drugi argument onStroke to dokładność palca w metrach. rule(a, b, reach) układa zamiast kreski linię prostą. */
+/** Warstwa nad mapą, która zamienia ruch palca na kreskę w terenie, a dwoma palcami przesuwa i przybliża mapę; drugi argument onStroke to dokładność palca w metrach. rule(a, b, reach) układa zamiast kreski linię prostą. */
 export function DrawLayer({ map, onStroke, accent, rule }) {
-  const ref = useRef(null), line = useRef(null), size = l => distanceMeters(map.geo(...l[0]), map.geo(l[0][0] + 28, l[0][1])), ruled = l => rule(map.geo(...l[0]), map.geo(...l[l.length - 1]), size(l));
+  const ref = useRef(null), line = useRef(null), fingers = useRef(new Map()), grip = useRef(null), size = l => distanceMeters(map.geo(...l[0]), map.geo(l[0][0] + 28, l[0][1])), ruled = l => rule(map.geo(...l[0]), map.geo(...l[l.length - 1]), size(l));
   const straight = (g, l, width) => {
     const r = ruled(l), at = p => { const q = map.map.project([p.lon, p.lat]); return [q.x, q.y]; }, a = at(r.from), b = at(r.to), path = (p, q, color, w) => { g.strokeStyle = color; g.lineWidth = w; g.beginPath(); g.moveTo(...p); g.lineTo(...q); g.stroke(); };
     g.lineCap = 'round'; if (r.guide) { const [p, q] = r.guide.map(at); path(p, q, '#000a', 9); path(p, q, '#4DD0E1', 5); }
@@ -391,7 +391,17 @@ export function DrawLayer({ map, onStroke, accent, rule }) {
   const point = e => { const r = ref.current.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
   const end = send => { const l = line.current; line.current = null; draw(); if (!send || !map || !(l?.length > 1)) return; if (!rule) return onStroke(l.map(p => map.geo(p[0], p[1])), size(l));
     const r = ruled(l), reach = size(l); if (distanceMeters(r.from, r.to) >= reach * .5) onStroke([r.from, r.to], reach, true); };
-  return html`<canvas class="drawlayer" ref=${ref} onPointerDown=${e => { if (line.current) return; ref.current.setPointerCapture(e.pointerId); line.current = [point(e)]; }} onPointerMove=${e => { if (!line.current) return; line.current.push(point(e)); draw(); }} onPointerUp=${() => end(true)} onPointerCancel=${() => end(false)}/>`;
+  const spread = () => { const [a, b] = [...fingers.current.values()]; return { x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2, span: Math.max(20, Math.hypot(a[0] - b[0], a[1] - b[1])) }; };
+  // Oba palce zgłaszają ruch osobno, więc mapę przestawiamy raz na klatkę.
+  const shift = () => { const g = grip.current; if (!g) return; g.frame = 0; if (fingers.current.size !== 2) return; const now = spread(), m = map.map, zoom = clamp(m.getZoom() + Math.log2(now.span / g.span), m.getMinZoom(), m.getMaxZoom());
+    m.easeTo({ zoom, around: m.unproject([g.x, g.y]), duration: 0 }); m.panBy([g.x - now.x, g.y - now.y], { duration: 0 }); Object.assign(g, now); };
+  useEffect(() => () => cancelAnimationFrame(grip.current?.frame), []);
+  const down = e => { const f = fingers.current; if (e.isPrimary) { f.clear(); grip.current = null; } f.set(e.pointerId, point(e)); ref.current.setPointerCapture(e.pointerId); if (f.size === 1) { line.current = [point(e)]; return; }
+    // Drugi palec odwołuje kreskę; do oderwania obu palców nic się już nie rysuje.
+    end(false); if (f.size === 2 && map) { map.map.stop(); map.fitted = null; map.props.onManualMove?.(); grip.current = { frame: 0, ...spread() }; } };
+  const move = e => { const f = fingers.current; if (!f.has(e.pointerId)) return; f.set(e.pointerId, point(e)); if (line.current) { line.current.push(point(e)); draw(); } else if (grip.current && f.size === 2) grip.current.frame ||= requestAnimationFrame(shift); };
+  const up = send => e => { if (!fingers.current.has(e.pointerId)) return; if (grip.current?.frame) { cancelAnimationFrame(grip.current.frame); shift(); } grip.current = null; fingers.current.delete(e.pointerId); end(send); };
+  return html`<canvas class="drawlayer" ref=${ref} onPointerDown=${down} onPointerMove=${move} onPointerUp=${up(true)} onPointerCancel=${up(false)}/>`;
 }
 /** Uchwyty na trasie: przeciągnięcie przesuwa punkt, dotknięcie pokazuje kosz. Poza uchwytami mapa działa normalnie. */
 export function PointLayer({ map, edit, onChange, accent }) {

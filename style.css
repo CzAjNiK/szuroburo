@@ -14,7 +14,7 @@ b { font-weight: 600; } small { font-size: calc(.82rem * var(--text)); display: 
 #splash img { width: 230px; border-radius: 28px; }
 .icon { flex: none; display: block; } .accent { color: var(--accent); } .muted { color: var(--muted); } .good { color: var(--good); } .soon { color: var(--soon); } .late { color: var(--late); }
 .small { font-size: calc(.82rem * var(--text)); } .title { font-size: calc(1.06rem * var(--text)); } .big { font-size: calc(1.35rem * var(--text)); font-weight: 700; line-height: 1.25; } .huge { font-size: calc(1.8rem * var(--text)); font-weight: 700; line-height: 1.2; }
-.pre { white-space: pre-wrap; } .line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .two-lines, .five-lines { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; -webkit-line-clamp: 2; } .two-lines { min-height: 2.8em; } .five-lines { -webkit-line-clamp: 5; }
+.pre { white-space: pre-wrap; } .line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .two-lines, .five-lines { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; -webkit-line-clamp: 2; } .two-lines { min-height: 2.8em; } .three { min-height: 4.3em; } .five-lines { -webkit-line-clamp: 5; }
 .center { text-align: center; } .pad { padding: 10px; } .grow { flex: 1; min-width: 0; } .clip > b, span.clip { overflow: hidden; text-overflow: ellipsis; } .clip > b { display: block; white-space: nowrap; }
 
 /* układ */

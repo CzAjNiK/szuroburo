@@ -26,28 +26,32 @@ function areaAround(a, b) {
 const terrainQuery = (box, houses) => `[out:json][timeout:40][maxsize:${houses ? 134217728 : 268435456}][bbox:${box}];
 way["highway"]["highway"!~"^(motorway|motorway_link|footway|cycleway|steps|pedestrian|corridor|construction|proposed|platform|bridleway|raceway)$"]${houses ? '' : '["service"!~"^(driveway|parking_aisle)$"]'};
 out body geom qt;
-(way["waterway"~"^(river|canal)$"];way["natural"="water"];way["railway"="rail"];way["highway"="motorway"];way["natural"~"^(cliff|wood|wetland)$"];way["landuse"="forest"];${houses ? 'way["barrier"~"^(fence|wall)$"];' : ''}relation["natural"~"^(wood|wetland|water)$"];relation["landuse"="forest"];way["leisure"="nature_reserve"];relation["leisure"="nature_reserve"];way["boundary"="national_park"];relation["boundary"="national_park"];);
+(way["waterway"~"^(river|canal)$"];way["natural"="water"];way["railway"="rail"];way["highway"="motorway"];way["natural"~"^(cliff|wood|wetland)$"];way["landuse"="forest"];${houses ? 'way["barrier"~"^(fence|wall)$"];way["landuse"~"^(farmland|meadow|orchard|vineyard|grass)$"];way["natural"~"^(scrub|grassland|heath)$"];relation["landuse"~"^(farmland|meadow)$"];' : ''}relation["natural"~"^(wood|wetland|water)$"];relation["landuse"="forest"];way["leisure"="nature_reserve"];relation["leisure"="nature_reserve"];way["boundary"="national_park"];relation["boundary"="national_park"];);
 out body geom qt;
 ${houses ? 'way["building"];\nout ids center qt;' : '(way["landuse"="residential"];relation["landuse"="residential"];);\nout body geom qt;'}`;
 
+/** Końcówka nazwy map z granicami pól. */
+const FIELDS = '.v3';
 let recent = null;
 async function router(points, legal, lanes, own) {
   const lat = points.map(p => p.lat), lon = points.map(p => p.lon), a = pos(Math.min(...lat), Math.min(...lon)), b = pos(Math.max(...lat), Math.max(...lon));
   if (distanceMeters(a, b) > MAX_DISTANCE) throw new Problem('Trasa sięga dalej niż 35 km. Wybierz bliższy cel albo dojedź najpierw drogami.');
-  const known = (await Files.info('terrain/')).map(f => ({ ...f, area: f.key.slice(8).split(',').map(Number) })).filter(f => contains(f.area, a, 300) && contains(f.area, b, 300)).sort((x, y) => y.at - x.at)[0];
-  let area = known?.area, key = known?.key, text = null;
+  const saved = (await Files.info('terrain/')).map(f => ({ ...f, area: f.key.slice(8).replace(FIELDS, '').split(',').map(Number) })).filter(f => contains(f.area, a, 300) && contains(f.area, b, 300)).sort((x, y) => y.at - x.at);
+  // Mapy sprzed wersji 2.9.5 nie mają granic pól; służą dalej, gdy nowej nie da się pobrać.
+  const known = saved.find(f => f.key.endsWith(FIELDS)); let area = known?.area, key = known?.key, text = null;
   if (!known) {
-    const box = areaAround(a, b).map(v => v.toFixed(4)).join(','); area = box.split(',').map(Number); key = 'terrain/' + box;
+    const box = areaAround(a, b).map(v => v.toFixed(4)).join(','); area = box.split(',').map(Number); key = 'terrain/' + box + FIELDS;
     let problem = 'Brak internetu, a tej okolicy nie ma jeszcze w telefonie.';
     // Gęsto zabudowana okolica może nie zmieścić się z budynkami; wtedy wystarczą obrysy osiedli.
     for (const houses of distanceMeters(a, b) > NEAR ? [false] : [true, false]) {
       for (const s of SERVERS) { try { text = (await overpass(s, terrainQuery(box, houses), 60000)).text; break; } catch (e) { if (e instanceof Problem) problem = e.message; } }
       if (text == null || text.length <= MAX_BYTES / 2) break;
     }
-    if (text == null) throw new Problem(problem);
-    if (text.length > MAX_BYTES) throw new Problem('Okolica jest zbyt gęsto zabudowana. Wybierz bliższy cel.');
+    if (text == null && !saved.length) throw new Problem(problem);
+    if (text == null) ({ area, key } = saved[0]);
+    else if (text.length > MAX_BYTES) throw new Problem('Okolica jest zbyt gęsto zabudowana. Wybierz bliższy cel.');
     // Brak miejsca w telefonie nie może zatrzymać samej trasy.
-    try { await Files.put(key, await pack(text)); await Files.trim('terrain/', MAX_AREAS); } catch { }
+    if (text != null) try { await Files.put(key, await pack(text)); await Files.trim('terrain/', MAX_AREAS); } catch { }
   }
   const near = lanes.filter(l => l.points.some(p => contains(area, p, 0))), tracks = own.filter(o => o.points.some(p => contains(area, p, 0))), same = JSON.stringify([key, legal, near, tracks.map(o => [o.id, o.points.length, o.points.reduce((s, p) => s + p.lat + p.lon, 0)])]);
   if (recent?.same === same) return recent.router;
@@ -62,6 +66,8 @@ async function route({ from, to, via, legal, lanes, own }) {
 
 /** Kreska przyklejona do dróg. Bez danych o okolicy zostaje taka, jak narysowana. */
 async function snap({ around, stroke, reach, legal, lanes, own }) { return (await router([...around, ...stroke], legal, lanes, own)).snap(stroke, reach); }
+/** Obiekty do układania linii prostej w widocznym fragmencie mapy. */
+async function guides({ around, box, legal, lanes, own }) { return (await router([...around, pos((box[0] + box[2]) / 2, (box[1] + box[3]) / 2)], legal, lanes, own)).guides(box); }
 /** Metry przejazdu możliwie bez prawa wjazdu; własne ślady celowo pomijamy, bo same nie dają prawa wjazdu. */
 async function closed({ lines, lanes }) { const r = await router(lines.flat(), false, lanes, []); return lines.reduce((n, l) => n + r.closedAlong(l), 0); }
 
@@ -90,7 +96,7 @@ async function roads({ dirt, row, column, cachedOnly }) {
 let line = Promise.resolve();
 onmessage = async ({ data: { id, type, args } }) => {
   try {
-    const run = type !== 'roads' ? (line = line.catch(() => { }).then(() => ({ snap, closed }[type] ?? route)(args))) : roads(args);
+    const run = type !== 'roads' ? (line = line.catch(() => { }).then(() => ({ snap, guides, closed }[type] ?? route)(args))) : roads(args);
     postMessage({ id, result: await run });
   } catch (e) { postMessage({ id, error: e instanceof Problem ? e.message : 'Nie udało się policzyć trasy.' }); }
 };

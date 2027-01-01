@@ -14,9 +14,14 @@ const OPEN = new Set(['yes', 'permissive', 'designated', 'destination', 'officia
 const tag = (t, k) => t[k] || '';
 // Najdokładniejszy znak ma pierwszeństwo: „motorcycle” przed ogólnym „access”.
 export const sign = t => t.motorcycle || t.motor_vehicle || t.vehicle || t.access || null;
+const isLake = t => t.natural === 'water' && !['river', 'stream', 'canal', 'ditch'].includes(t.water);
 const isArea = t => t.landuse === 'forest' || t.natural === 'wood' || t.natural === 'wetland';
 const isProtected = t => t.leisure === 'nature_reserve' || t.boundary === 'national_park';
 const dirt = t => t.highway === 'track' || t.highway === 'path';
+/** Pole, łąka i zarośla: nie przeszkadzają w jeździe, a ich skraj to częsty przejazd. */
+const isField = t => !t.highway && !t.waterway && (/^(farmland|meadow|orchard|vineyard|grass)$/.test(t.landuse) || /^(scrub|grassland|heath)$/.test(t.natural));
+/** Obiekt, wzdłuż którego można ułożyć linię prostą. */
+const guideKind = t => isField(t) ? 'field' : t.highway ? 'road' : t.railway ? 'rail' : t.waterway || t.natural === 'water' || t.natural === 'wetland' ? 'water' : t.landuse === 'forest' || t.natural === 'wood' ? 'wood' : t.natural === 'cliff' ? 'cliff' : t.barrier ? 'fence' : null;
 /** Droga leśna lub polna z zakazem: jedziemy nią, ale z ostrzeżeniem. */
 export const banned = t => { const s = sign(t); return dirt(t) && s != null && !OPEN.has(s); };
 /** Mnożnik długości albo null, gdy drogi nie wolno użyć. */
@@ -79,7 +84,7 @@ export class TerrainRouter {
   /** own to linie przejechane przez użytkownika. */
   constructor(osm, legal = false, lanes = [], own = []) {
     this.net = new Map(); this.town = new Mask(); this.legal = legal; this.xs = []; this.ys = []; this.edges = []; this.adjacent = []; this.houses = new Map(); this.barriers = new Map();
-    this.forest = new Mask(); this.swamp = new Mask(); this.park = new Mask();
+    this.forest = new Mask(); this.swamp = new Mask(); this.park = new Mask(); this.lake = new Mask();
     const all = osm.elements || [];
     let first = null; for (const e of all) { first = e.geometry?.[0] || e.center; if (first) break; }
     this.lat0 = first?.lat || 0; this.lon0 = first?.lon || 0; this.kx = Math.cos(rad(this.lat0)) * M;
@@ -89,16 +94,19 @@ export class TerrainRouter {
     if (!this.houses.size) for (const e of all) if (e.tags?.landuse === 'residential') this.town.fill((e.members ? e.members.map(m => m.geometry).filter(Boolean) : e.geometry ? [e.geometry] : []).map(g => g.filter(Boolean).map(pt)));
     // Lasy najpierw, bo od nich zależy, czy droga jest otwarta dla motocykla.
     for (const e of all) {
-      const t = e.tags; if (!t || !isArea(t) && !isProtected(t)) continue;
+      const t = e.tags; if (!t || !isArea(t) && !isProtected(t) && !isLake(t)) continue;
       const rings = e.members ? e.members.map(m => m.geometry).filter(Boolean) : e.geometry ? [e.geometry] : [], lines = rings.map(g => g.filter(Boolean).map(pt));
       if (isArea(t)) (t.natural === 'wetland' ? this.swamp : this.forest).fill(lines);
       if (isProtected(t)) this.park.fill(lines);
+      if (isLake(t)) this.lake.fill(lines);
     }
-    const index = new Map(), wall = line => { for (const [p, q] of pairs(line)) if (p && q) this.addBarrier([p[0], p[1], q[0], q[1]]); };
+    // Same odwołania do obrysów; linie powstają dopiero przy rysowaniu prostej.
+    this.shapes = []; for (const e of all) { const kind = e.tags && guideKind(e.tags); if (kind) for (const g of e.members ? e.members.map(m => m.geometry) : [e.geometry]) if (g) this.shapes.push([kind, g]); }
+    const index = new Map(), wall = line => { for (const [p, q] of pairs(line)) if (p && q) this.addBarrier([p[0], p[1], q[0], q[1], wet]); }; let wet = false;
     for (const e of all) {
-      const t = e.tags; if (!t) continue;
+      const t = e.tags; if (!t) continue; wet = !!t.waterway || t.natural === 'water';
       // Jezioro będące rezerwatem nadal jest przeszkodą, sama granica rezerwatu nie.
-      if (isArea(t) || t.landuse === 'residential' || isProtected(t) && !t.natural && !t.waterway) continue;
+      if (isArea(t) || isField(t) || t.landuse === 'residential' || isProtected(t) && !t.natural && !t.waterway) continue;
       // Duże jeziora i rzeki są relacją złożoną z wielu brzegów.
       if (e.members) { for (const m of e.members) if (m.geometry) wall(m.geometry.map(pt)); continue; }
       if (!e.geometry) continue;
@@ -136,9 +144,9 @@ export class TerrainRouter {
   /** Komórki siatki co NET metrów, przez które przechodzi prostokąt. */
   cells(x1, y1, x2, y2, visit) { const a = Math.floor(Math.min(x1, x2) / NET), b = Math.floor(Math.max(x1, x2) / NET), c = Math.floor(Math.min(y1, y2) / NET), d = Math.floor(Math.max(y1, y2) / NET); for (let x = a; x <= b; x++) for (let y = c; y <= d; y++) visit(cellKey(x, y)); }
   /** Drogi nie dalej niż reach, od najbliższej: [{e, t, x, y, d}]. */
-  roadsNear(px, py, reach) {
+  roadsNear(px, py, reach, net = this.net) {
     const seen = new Set(), out = [];
-    this.cells(px - reach, py - reach, px + reach, py + reach, k => { for (const e of this.net.get(k) || []) if (!e.gone && !seen.has(e)) { seen.add(e); const n = this.nearest(e, px, py); if (n.d <= reach) out.push({ e, ...n }); } });
+    this.cells(px - reach, py - reach, px + reach, py + reach, k => { for (const e of net.get(k) || []) if (!e.gone && !seen.has(e)) { seen.add(e); const n = this.nearest(e, px, py); if (n.d <= reach) out.push({ e, ...n }); } });
     return out.sort((a, b) => a.d - b.d);
   }
   join(e) { if (e.kind !== 'X') this.cells(this.xs[e.a], this.ys[e.a], this.xs[e.b], this.ys[e.b], k => put(this.net, k, e)); this.edges.push(e); this.adjacent[e.a].push(e); this.adjacent[e.b].push(e); }
@@ -206,16 +214,16 @@ export class TerrainRouter {
   }
   /**
    * Przykleja kreskę do dróg: najpierw zielonych i przejechanych, potem pozostałych. Tam, gdzie w zasięgu palca nie ma
-   * żadnej, kreska zostaje bez zmian. Wybiera ciąg dróg najlepiej pasujący do całej kreski, a nie najbliższą drogę w każdym punkcie.
+   * żadnej, trzyma się skraju pola, lasu albo płotu, a bez nich zostaje bez zmian. Wybiera ciąg dróg najlepiej pasujący do całej kreski, a nie najbliższą drogę w każdym punkcie.
    */
   snap(stroke, reach) {
     const shape = new RouteGeometry(stroke), step = clamp(reach / 2, 12, 60), n = Math.max(1, Math.ceil(shape.total / step)); if (shape.total < 5) return stroke;
-    const gap = shape.total / n, limit = gap * 2 + reach * 2 + 50, layers = [];
+    const gap = shape.total / n, limit = gap * 2 + reach * 2 + 50, layers = []; this.addRims(stroke, reach);
     for (let i = 0; i <= n; i++) {
       const p = shape.at(gap * i), x = this.x(p.lon), y = this.y(p.lat), q = shape.at(Math.max(0, gap * (i - 1))), r = shape.at(Math.min(shape.total, gap * (i + 1))), vx = this.x(r.lon) - this.x(q.lon), vy = this.y(r.lat) - this.y(q.lat);
       // Droga biegnąca w poprzek kreski nie może jej ściągnąć w bok.
       const across = e => { const ex = this.xs[e.b] - this.xs[e.a], ey = this.ys[e.b] - this.ys[e.a]; return (vx * ey - vy * ex) ** 2 / ((vx * vx + vy * vy) * (ex * ex + ey * ey) || 1); };
-      const roads = this.roadsNear(x, y, reach).map(c => ({ ...c, fit: c.d + across(c.e) * reach * .5 + (c.e.green ? 0 : reach * .35) + (this.legal && c.e.banned && !c.e.own ? reach * .2 : 0) })).sort((a, b) => a.fit - b.fit).slice(0, 8);
+      const roads = [...this.roadsNear(x, y, reach), ...this.roadsNear(x, y, reach, this.rims)].map(c => ({ ...c, fit: c.d + across(c.e) * reach * .5 + (c.e.kind === 'E' ? reach * .3 : c.e.green ? 0 : reach * .35) + (this.legal && c.e.banned && !c.e.own ? reach * .2 : 0) })).sort((a, b) => a.fit - b.fit).slice(0, 8);
       const layer = [...roads, { e: null, x, y, fit: reach * 1.1 }].map(c => ({ ...c, cost: Infinity, from: null, path: null })), before = layers[i - 1];
       if (!before) for (const c of layer) c.cost = c.fit;
       else for (const b of before) {
@@ -227,7 +235,10 @@ export class TerrainRouter {
             let length = Infinity;
             if (b.e === c.e) length = Math.abs(b.t - c.t) * b.e.length;
             for (const [node, rest] of [[c.e.a, c.e.length * c.t], [c.e.b, c.e.length * (1 - c.t)]]) { const d = paths.dist.get(node); if (d != null && d + rest < length) { length = d + rest; path = [paths, node]; } }
-            if (length > limit) continue; extra = Math.abs(length - gap);
+            extra = Math.abs(length - gap);
+            // Skraj nie łączy się z drogami na mapie, więc wjeżdża się na niego i zjeżdża wprost.
+            if (b.e.kind === 'E' || c.e.kind === 'E') { const jump = Math.hypot(c.x - b.x, c.y - b.y), k = Math.abs(jump - gap) + reach * .6; if (b.e !== c.e && jump <= limit && !(length <= limit && extra <= k)) { length = jump; extra = k; path = null; } }
+            if (length > limit) continue;
           }
           const cost = b.cost + extra + c.fit; if (cost < c.cost) { c.cost = cost; c.from = b; c.path = path; }
         }
@@ -238,6 +249,29 @@ export class TerrainRouter {
     for (let c = best; c; c = c.from) { if (c.e) on++; out.push([c.x, c.y]); if (c.path) for (let [{ prev }, node] = c.path; node != null; node = prev.get(node)) out.push([this.xs[node], this.ys[node]]); }
     if (!on) return stroke;
     return simplify(tidy(out.reverse()).map(p => this.pos(p[0], p[1])), 1);
+  }
+  /** Skraj pól, lasów i płoty w okolicy kreski: osobna sieć tylko do przyklejania, bo planer nie może nią sam prowadzić. */
+  addRims(stroke, reach) {
+    const pad = reach / M, lats = stroke.map(p => p.lat), lons = stroke.map(p => p.lon), s = Math.min(...lats) - pad, n = Math.max(...lats) + pad, w = Math.min(...lons) - pad * 2, e = Math.max(...lons) + pad * 2; this.rims ??= new Map();
+    for (const shape of this.shapes) {
+      const [kind, g, done] = shape; if (done || kind !== 'field' && kind !== 'wood' && kind !== 'fence') continue;
+      if (!pairs(g).some(([p, q]) => p && q && Math.max(p.lat, q.lat) >= s && Math.min(p.lat, q.lat) <= n && Math.max(p.lon, q.lon) >= w && Math.min(p.lon, q.lon) <= e)) continue;
+      shape[2] = true; let previous = -1, first = -1;
+      g.forEach((p, i) => {
+        if (!p) { previous = -1; return; } const closed = i === g.length - 1 && first >= 0 && samePos(p, g[0]), id = closed ? first : this.node(this.x(p.lon), this.y(p.lat)); if (!i) first = id;
+        if (previous >= 0 && previous !== id) { const edge = { a: previous, b: id, length: Math.hypot(this.xs[id] - this.xs[previous], this.ys[id] - this.ys[previous]), cost: Infinity, kind: 'E' }; this.adjacent[previous].push(edge); this.adjacent[id].push(edge); this.cells(this.xs[previous], this.ys[previous], this.xs[id], this.ys[id], k => put(this.rims, k, edge)); }
+        previous = id;
+      });
+    }
+  }
+  /** Proste odcinki dróg, skraju lasu, wody, torów i płotów w prostokącie [południe, zachód, północ, wschód], do układania linii prostej. */
+  guides([south, west, north, east]) {
+    const out = [], meets = (p, q) => Math.max(p.lat, q.lat) >= south && Math.min(p.lat, q.lat) <= north && Math.max(p.lon, q.lon) >= west && Math.min(p.lon, q.lon) <= east;
+    for (const [kind, g] of this.shapes) {
+      let near = false, part = []; for (let i = 1; i < g.length && !near; i++) near = !!g[i - 1] && !!g[i] && meets(g[i - 1], g[i]); if (!near) continue;
+      for (const p of [...g, null]) if (p) part.push(p); else { if (part.length > 1) for (const [p, q] of pairs(simplify(part, 6))) if (lineLength([p, q]) >= 20 && meets(p, q)) out.push({ p: pos(p.lat, p.lon), q: pos(q.lat, q.lon), kind }); part = []; }
+    }
+    return out;
   }
   pathsFrom({ e, t }, limit) {
     const dist = new Map(), prev = new Map(), queue = new Heap(), seed = (n, d) => { if (d <= limit && d < (dist.get(n) ?? Infinity)) { dist.set(n, d); prev.set(n, null); queue.push(d, n); } }; seed(e.a, e.length * t); seed(e.b, e.length * (1 - t));
@@ -266,13 +300,22 @@ export class TerrainRouter {
   routeVia(from, to, via) {
     const legs = [], cross = p => !this.onNetwork(this.x(p.lon), this.y(p.lat)); let last = from, lastCross = false;
     for (const stop of via) {
-      const first = cross(stop[0]), leg = this.route(last, stop[0], lastCross, first); if (!leg) return null;
+      const first = cross(stop[0]), leg = this.shortcut(last, stop[0], this.route(last, stop[0], lastCross, first), last !== from); if (!leg) return null;
       legs.push(leg); if (stop.length > 1) legs.push(this.drawn(stop));
       last = stop[stop.length - 1]; lastCross = stop.length > 1 ? cross(last) : first;
     }
-    const end = this.route(last, to, lastCross, false); if (!end) return null; legs.push(end);
+    const end = this.shortcut(last, to, this.route(last, to, lastCross, false), last !== from); if (!end) return null; legs.push(end);
     const sum = k => legs.reduce((s, l) => s + l[k], 0);
     return summary({ points: dedupe(legs.flatMap(l => l.points)), lengthM: sum('lengthM'), terrainM: sum('terrainM'), offMapM: sum('offMapM'), builtUpM: sum('builtUpM'), crossesBarrier: legs.some(l => l.crossesBarrier), bannedM: sum('bannedM'), ownM: sum('ownM'), closed: legs.flatMap(l => l.closed) });
+  }
+  /** Dwa punkty wskazane przez kierowcę łączy wprost, gdy planer chce nadłożyć dużo drogi: przez rzeczkę, bagno, pole albo las. Torów, płotów, skarp, jezior i podwórek nie przecina. */
+  shortcut(a, b, leg, chosen) {
+    const ax = this.x(a.lon), ay = this.y(a.lat), bx = this.x(b.lon), by = this.y(b.lat), d = Math.hypot(bx - ax, by - ay);
+    if (this.legal || !chosen || d < 1 || d > MAX_OFF_MAP) return leg;
+    const wet = this.crosses(ax, ay, bx, by) || this.samples(ax, ay, bx, by).some(([x, y]) => this.swamp.has(x, y));
+    if (leg && leg.lengthM <= (wet || d <= 500 ? d * 1.5 + 150 : d * 2) || this.crosses(ax, ay, bx, by, true)) return leg;
+    if (this.samples(ax, ay, bx, by).filter(([x, y]) => this.lake.has(x, y)).length > 2 || this.housesAlong(ax, ay, bx, by, 15, h => Math.hypot(h[0] - ax, h[1] - ay) > 60 && Math.hypot(h[0] - bx, h[1] - by) > 60)) return leg;
+    return this.drawn([a, b]);
   }
   /** Ile metrów śladu biegnie możliwie bez prawa wjazdu; krótkie kawałki to zwykle niedokładność GPS. */
   closedAlong(line) { return this.drawn(line).closed.map(lineLength).filter(m => m >= 50).reduce((a, b) => a + b, 0); }
@@ -363,9 +406,10 @@ export class TerrainRouter {
     return found;
   }
   addBarrier(b) { this.around(b[0], b[1], b[2], b[3], key => put(this.barriers, key, b)); }
-  crosses(x1, y1, x2, y2) {
+  /** [dry]: tylko przeszkody inne niż woda. */
+  crosses(x1, y1, x2, y2, dry = false) {
     const side = (ax, ay, bx, by, cx, cy) => (bx - ax) * (cy - ay) - (by - ay) * (cx - ax); let hit = false;
-    this.around(x1, y1, x2, y2, key => { if (!hit) for (const b of this.barriers.get(key) || []) if (side(x1, y1, x2, y2, b[0], b[1]) * side(x1, y1, x2, y2, b[2], b[3]) < 0 && side(b[0], b[1], b[2], b[3], x1, y1) * side(b[0], b[1], b[2], b[3], x2, y2) < 0) { hit = true; break; } });
+    this.around(x1, y1, x2, y2, key => { if (!hit) for (const b of this.barriers.get(key) || []) if (!(dry && b[4]) && side(x1, y1, x2, y2, b[0], b[1]) * side(x1, y1, x2, y2, b[2], b[3]) < 0 && side(b[0], b[1], b[2], b[3], x1, y1) * side(b[0], b[1], b[2], b[3], x2, y2) < 0) { hit = true; break; } });
     return hit;
   }
   /** Odwiedza komórki siatki wzdłuż odcinka razem z sąsiednimi. */

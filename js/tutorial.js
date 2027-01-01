@@ -43,8 +43,9 @@ const CHAPTERS = [
   ['Planowanie i nawigacja', 'navigation', 'Rejestruj trasę', 'Otwórz trasę', [
     ['Cel', 'Przytrzymaj palec na mapie i potwierdź. Aplikacja wyznaczy trasę do 35 km drogami polnymi i leśnymi, z dala od zabudowy.'],
     ['Legalnie czy dowolnie', '„Legalnie” omija drogi bez prawa wjazdu, a „Dowolnie” ostrzega o nich, ale pozwala jechać. Mapa nie zna wszystkich zakazów, więc znak w terenie jest ważniejszy.'],
-    ['Przez wybrane miejsce', 'Po wybraniu celu dotknij mapy, a trasa pobiegnie przez to miejsce. Dotknięcie punktu pozwala go usunąć.'],
-    ['Rysowanie palcem', 'Kreska wyznacza przebieg trasy, a na gotowej trasie zastępuje jej fragment. „Przyklejaj do dróg” trzyma się dróg z mapy, „Punkty” pozwala przesuwać pojedyncze miejsca.'],
+    ['Przez wybrane miejsce', 'Po wybraniu celu dotknij mapy, a trasa pobiegnie przez to miejsce. Dotknięcie punktu pozwala go usunąć. W trybie „Dowolnie” sąsiednie punkty łączą się wprost, gdy planer musiałby nadłożyć dużo drogi. Przy brodzie postaw po jednym punkcie na obu brzegach.'],
+    ['Rysowanie palcem', 'Kreska wyznacza przebieg trasy, a na gotowej trasie zastępuje jej fragment. „Przyklejaj” trzyma się dróg oraz skraju pól i lasów z mapy, „Punkty” pozwala przesuwać pojedyncze miejsca.'],
+    ['Linia prosta', 'Przy rysowaniu wybierz „Prosta” i przeciągnij od miejsca do miejsca. Linia układa się wzdłuż drogi, skraju pola, lasu lub wody albo prostopadle do nich, a planer jej nie zmienia. Przydaje się na przejazd brzegiem pola, strumyk i wąwóz.'],
     ['Potwierdzona trasa', '„Potwierdź” zapisuje narysowaną drogę jako przejezdną. Planer będzie z niej korzystał sam, także w trybie „Legalnie”.'],
     ['W czasie jazdy', 'Na górze widać następny zakręt, na dole prędkość, drogę i czas do celu. Po zjechaniu z trasy strzałka wskazuje powrót. Aby pojechać inaczej, przytrzymaj mapę lub zmień trasę kreską.'],
     ['Jazda po śladzie', 'Dotknij szlaku na mapie albo wybierz „Nawiguj” przy zapisanej trasie. Możesz dołączyć w najbliższym punkcie, zacząć od początku lub odwrócić kierunek.']

@@ -274,8 +274,9 @@ export function bend(line, marks, i, p, reach) {
 /**
  * Poprawia kreską trasę, którą widać na mapie: fragment między początkiem a końcem kreski znika, a kreska wchodzi na jego miejsce.
  * Zwraca nowe odcinki albo null, gdy kreska nigdzie nie dotyka trasy. free: cel wyznacza koniec trasy; open: początek też można przesunąć.
+ * keep: kreska urwana w bok nie odcina reszty trasy, bo to pierwsza z kilku prostych.
  */
-export function mergeStroke(route, via, stroke, reach, { free = false, open = false, exact = false } = {}) {
+export function mergeStroke(route, via, stroke, reach, { free = false, open = false, exact = false, keep = false } = {}) {
   let s = exact ? stroke : thin(stroke, Math.max(3, reach / 6)); if (s.length < 2 || route.length < 2) return null;
   const along = measured(route), total = along[along.length - 1], length = lineLength(s), near = reach * 1.5, limit = Math.max(near, length * .35), end = l => l[l.length - 1], byAway = l => minBy(l, x => x.away);
   // Z miejsc, przez które trasa przechodzi kilka razy, liczą się tylko te prawie tak bliskie jak najbliższe.
@@ -293,7 +294,7 @@ export function mergeStroke(route, via, stroke, reach, { free = false, open = fa
     const t = (a || b).along, far = byAway(spotsOn(route, along, a ? end(s) : s[0], Infinity)).along;
     if (free && t >= total - near) { if (b) s = [...s].reverse(); from = t; to = total; }
     else if (open && t <= near) { if (a) s = [...s].reverse(); from = 0; to = t; }
-    else if (a) { from = t; to = free ? total : Math.max(t, far); } else { from = open ? 0 : Math.min(t, far); to = t; }
+    else if (a) { from = t; to = free && !keep ? total : Math.max(t, far); } else { from = open && !keep ? 0 : Math.min(t, far); to = t; }
   }
   // Na pętli kreska może prowadzić przez start: zostaje wtedy reszta okrążenia, a nie ten krótki kawałek.
   if (a && b && distanceMeters(route[0], end(route)) <= 50 && Math.abs(total - to + from - length) < Math.abs(to - from - length)) {
@@ -309,7 +310,7 @@ export function mergeStroke(route, via, stroke, reach, { free = false, open = fa
     const u = place(v[0], last, last); if (v.length < 2) { if (u < from) before.push(v); else if (u > to) after.push(v); last = u; continue; }
     const size = lineLength(v), w = Math.max(u, place(end(v), u, u + size)), head = [], tail = []; let done = 0; last = w;
     v.forEach((p, i) => { if (i) done += distanceMeters(v[i - 1], p); const x = u + (size ? done / size : 0) * (w - u); if (x < from) head.push(p); else if (x > to) tail.push(p); });
-    if (head.length && w > from) head.push(at(from)); if (tail.length && u < to) tail.unshift(at(to));
+    if (head.length && w >= from) head.push(at(from)); if (tail.length && u <= to) tail.unshift(at(to));
     if (head.length > 1 && lineLength(head) >= 10) before.push(head); if (tail.length > 1 && lineLength(tail) >= 10) after.push(tail);
   }
   // Stykające się kawałki tworzą jeden odcinek, żeby planer nie dokładał między nimi własnej drogi.
@@ -358,6 +359,43 @@ export function remainingVia(via, route, along, here) {
 }
 export const viaText = via => via.map(s => s.map(p => `${p.lat},${p.lon}`).join(' ')).join(';');
 export const parseVia = s => (s || '').split(';').map(stop => stop.split(' ').map(p => p.split(',').map(parseFloat)).filter(a => a.length === 2 && a.every(isFinite)).map(a => pos(a[0], a[1]))).filter(s => s.length);
+
+// --- linia prosta ---
+/** Nazwy obiektów, do których układa się linia: [wzdłuż, prostopadle]. */
+const GUIDE = { field: ['wzdłuż pola', 'prostopadle do pola'], road: ['wzdłuż drogi', 'prostopadle do drogi'], wood: ['wzdłuż lasu', 'prostopadle do lasu'], water: ['wzdłuż wody', 'prostopadle do wody'], rail: ['wzdłuż torów', 'prostopadle do torów'], fence: ['wzdłuż ogrodzenia', 'prostopadle do ogrodzenia'], cliff: ['wzdłuż skarpy', 'prostopadle do skarpy'], route: ['wzdłuż trasy', 'prostopadle do trasy'] };
+/**
+ * Prosta od a do b. Końce chwytają trasę i narysowane wcześniej odcinki (knots), a kierunek, jeśli palec odbiega najwyżej o 12 stopni,
+ * układa się wzdłuż najbliższego obiektu z guides albo prostopadle do niego. reach to 28 pikseli w metrach. Zwraca {from, to, label, guide}.
+ */
+export function alignLine(a, b, { guides = [], route = [], knots = [], reach, align = true }) {
+  const M = 111195, kx = Math.cos(rad(a.lat)) * M, xy = p => [(p.lon - a.lon) * kx, (p.lat - a.lat) * M], geo = q => pos(a.lat + q[1] / M, a.lon + q[0] / kx), far = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]);
+  const foot = (p, s) => { const dx = s.q[0] - s.p[0], dy = s.q[1] - s.p[1], t = clamp(((p[0] - s.p[0]) * dx + (p[1] - s.p[1]) * dy) / (dx * dx + dy * dy || 1), 0, 1); return [s.p[0] + t * dx, s.p[1] + t * dy]; };
+  const range = Math.max(reach * 4, 80), end = xy(b), lowX = Math.min(0, end[0]) - range, highX = Math.max(0, end[0]) + range, lowY = Math.min(0, end[1]) - range, highY = Math.max(0, end[1]) + range;
+  const close = s => Math.max(s.p[0], s.q[0]) >= lowX && Math.min(s.p[0], s.q[0]) <= highX && Math.max(s.p[1], s.q[1]) >= lowY && Math.min(s.p[1], s.q[1]) <= highY;
+  const own = pairs(route).map(([p, q]) => ({ p: xy(p), q: xy(q), kind: 'route' })).filter(close), things = align ? guides.map(g => ({ p: xy(g.p), q: xy(g.q), kind: g.kind })).filter(close) : [], marks = knots.map(xy);
+  const nearest = (p, list, limit) => { const q = minBy(list, x => far(p, x)); return q && far(p, q) <= limit ? q : null; };
+  const start = nearest([0, 0], marks, reach) ?? nearest([0, 0], own.map(s => foot([0, 0], s)), reach * .8) ?? nearest([0, 0], things.map(s => foot([0, 0], s)), reach * .5) ?? [0, 0];
+  const size = far(start, end), plain = to => ({ from: geo(start), to: geo(to), label: '', guide: null }); if (size < 1) return plain(end);
+  const mark = nearest(end, marks.filter(k => far(k, start) > reach), reach * .8); if (mark) return plain(mark);
+  let dir = [(end[0] - start[0]) / size, (end[1] - start[1]) / size], best = null, cost = Infinity; const samples = [0, .25, .5, .75, 1].map(t => [start[0] + (end[0] - start[0]) * t, start[1] + (end[1] - start[1]) * t]);
+  if (align) for (const s of [...own, ...things]) {
+    const l = far(s.p, s.q); if (l < 20) continue;
+    const ux = (s.q[0] - s.p[0]) / l, uy = (s.q[1] - s.p[1]) / l, along = Math.abs(dir[0] * ux + dir[1] * uy), turn = deg(Math.acos(Math.min(1, along))), across = turn > 45, off = across ? 90 - turn : turn; if (off > 12) continue;
+    const d = Math.min(...samples.map(p => far(p, foot(p, s)))); if (d > range) continue;
+    const c = off / 12 + d / range + (across ? .15 : 0) + Math.max(0, 1 - l / 60) * .3; if (c < cost) { cost = c; best = { s, across, u: across ? [-uy, ux] : [ux, uy] }; }
+  }
+  if (best) { const k = best.u[0] * dir[0] + best.u[1] * dir[1] < 0 ? -1 : 1; dir = [best.u[0] * k, best.u[1] * k]; }
+  const reached = (end[0] - start[0]) * dir[0] + (end[1] - start[1]) * dir[1];
+  // Linia kończy się na trasie albo na drodze, jeśli palec zatrzymał się tuż przed nią lub tuż za nią.
+  let stop = null, miss = Infinity;
+  for (const s of [...own, ...things]) {
+    const ex = s.q[0] - s.p[0], ey = s.q[1] - s.p[1], turn = dir[0] * ey - dir[1] * ex; if (Math.abs(turn) < Math.hypot(ex, ey) * .2) continue;
+    const wx = s.p[0] - start[0], wy = s.p[1] - start[1], t = (wx * ey - wy * ex) / turn, u = (wx * dir[1] - wy * dir[0]) / turn, grab = reach * (s.kind === 'route' ? .8 : .6);
+    if (u < 0 || u > 1 || t < reach || Math.abs(t - reached) > grab) continue; const c = Math.abs(t - reached) + (s.kind === 'route' ? 0 : reach); if (c < miss) { miss = c; stop = t; }
+  }
+  const to = [start[0] + dir[0] * (stop ?? reached), start[1] + dir[1] * (stop ?? reached)];
+  return best ? { from: geo(start), to: geo(to), label: GUIDE[best.s.kind][best.across ? 1 : 0], guide: [geo(best.s.p), geo(best.s.q)] } : plain(to);
+}
 
 // --- drogi ekipy ---
 export function everyMeters(line, step) {

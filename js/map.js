@@ -2,7 +2,7 @@
 import { html, useEffect, useRef, useState, useMemo, MapButton, Icon } from './ui.js';
 import { ICONS } from './icons.js';
 import { registerTiles, ask } from './tiles.js';
-import { settings, toast } from './settings.js';
+import { settings, toast, distanceLabel } from './settings.js';
 import { PLACE, laneState, OPEN, BLOCKED, poiType, poiLabel, faces, tintOf } from './community.js';
 import { spotKind } from './spots.js';
 import { RouteGeometry, distanceMeters, angleDifference, clamp, handles, bend, Glides } from './geo.js';
@@ -360,12 +360,20 @@ export function Compass({ map, onTurn }) {
   useEffect(() => { if (!map) return; const m = map.map, read = () => setTurn(Math.round(m.getBearing())); m.on('rotate', read); read(); return () => { m.off('rotate', read); }; }, [map]);
   return (onTurn || turn !== 0) && html`<${MapButton} label=${onTurn ? settings.northUp ? 'Obracaj mapę w kierunku jazdy' : 'Ustaw północ u góry na stałe' : 'Ustaw północ u góry'} onClick=${() => onTurn ? onTurn() : map.north()}><${Icon} name="compass" rotate=${-turn}/><//>`;
 }
-/** Warstwa nad mapą, która zamienia ruch palca na kreskę w terenie; drugi argument onStroke to dokładność palca w metrach. */
-export function DrawLayer({ map, onStroke, accent }) {
-  const ref = useRef(null), line = useRef(null);
-  const draw = () => { const c = ref.current, k = ratio(), g = c.getContext('2d'); c.width = c.clientWidth * k; c.height = c.clientHeight * k; g.scale(k, k); const l = line.current; if (!l || l.length < 2) return; g.lineCap = g.lineJoin = 'round'; for (const [color, w] of [['#fff', 9], [accent, 5]]) { g.strokeStyle = color; g.lineWidth = w; g.beginPath(); l.forEach(p => g.lineTo(p[0], p[1])); g.stroke(); } };
+/** Warstwa nad mapą, która zamienia ruch palca na kreskę w terenie; drugi argument onStroke to dokładność palca w metrach. rule(a, b, reach) układa zamiast kreski linię prostą. */
+export function DrawLayer({ map, onStroke, accent, rule }) {
+  const ref = useRef(null), line = useRef(null), size = l => distanceMeters(map.geo(...l[0]), map.geo(l[0][0] + 28, l[0][1])), ruled = l => rule(map.geo(...l[0]), map.geo(...l[l.length - 1]), size(l));
+  const straight = (g, l, width) => {
+    const r = ruled(l), at = p => { const q = map.map.project([p.lon, p.lat]); return [q.x, q.y]; }, a = at(r.from), b = at(r.to), path = (p, q, color, w) => { g.strokeStyle = color; g.lineWidth = w; g.beginPath(); g.moveTo(...p); g.lineTo(...q); g.stroke(); };
+    g.lineCap = 'round'; if (r.guide) { const [p, q] = r.guide.map(at); path(p, q, '#000a', 9); path(p, q, '#4DD0E1', 5); }
+    path(a, b, '#fff', 9); path(a, b, accent, 5); for (const p of [a, b]) { g.beginPath(); g.arc(p[0], p[1], 7, 0, 7); g.fillStyle = '#fff'; g.fill(); g.beginPath(); g.arc(p[0], p[1], 4.5, 0, 7); g.fillStyle = accent; g.fill(); }
+    const text = [distanceLabel(distanceMeters(r.from, r.to)), r.label].filter(Boolean).join(' • '); g.font = '600 15px -apple-system,system-ui,sans-serif'; const w = g.measureText(text).width + 20, x = Math.max(8, Math.min(width - w - 70, b[0] - w / 2)), y = b[1] > 110 ? b[1] - 78 : b[1] + 48;
+    g.fillStyle = '#1b1d20ee'; g.beginPath(); g.roundRect ? g.roundRect(x, y, w, 30, 15) : g.rect(x, y, w, 30); g.fill(); g.fillStyle = '#fff'; g.textBaseline = 'middle'; g.fillText(text, x + 10, y + 16);
+  };
+  const draw = () => { const c = ref.current, k = ratio(), g = c.getContext('2d'); c.width = c.clientWidth * k; c.height = c.clientHeight * k; g.scale(k, k); const l = line.current; if (!l || l.length < 2) return; if (rule) return map && straight(g, l, c.clientWidth); g.lineCap = g.lineJoin = 'round'; for (const [color, w] of [['#fff', 9], [accent, 5]]) { g.strokeStyle = color; g.lineWidth = w; g.beginPath(); l.forEach(p => g.lineTo(p[0], p[1])); g.stroke(); } };
   const point = e => { const r = ref.current.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
-  const end = send => { const l = line.current; line.current = null; draw(); if (send && l?.length > 1 && map) onStroke(l.map(p => map.geo(p[0], p[1])), distanceMeters(map.geo(...l[0]), map.geo(l[0][0] + 28, l[0][1]))); };
+  const end = send => { const l = line.current; line.current = null; draw(); if (!send || !map || !(l?.length > 1)) return; if (!rule) return onStroke(l.map(p => map.geo(p[0], p[1])), size(l));
+    const r = ruled(l), reach = size(l); if (distanceMeters(r.from, r.to) >= reach * .5) onStroke([r.from, r.to], reach, true); };
   return html`<canvas class="drawlayer" ref=${ref} onPointerDown=${e => { if (line.current) return; ref.current.setPointerCapture(e.pointerId); line.current = [point(e)]; }} onPointerMove=${e => { if (!line.current) return; line.current.push(point(e)); draw(); }} onPointerUp=${() => end(true)} onPointerCancel=${() => end(false)}/>`;
 }
 /** Uchwyty na trasie: przeciągnięcie przesuwa punkt, dotknięcie pokazuje kosz. Poza uchwytami mapa działa normalnie. */

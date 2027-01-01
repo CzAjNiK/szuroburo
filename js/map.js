@@ -183,10 +183,10 @@ class Controller {
     for (const l of c.ridden || []) { add(low, l, '#17191C', 4.5 * wide); add(low, l, '#C6E619', 2.5 * wide); }
     for (const l of c.lanes || []) { add(low, l.points, '#17191C', 6 * wide); add(low, l.points, laneColor(l, c.allowed || new Set()), 3.5 * wide, { dashed: laneState(l) !== OPEN }); }
     for (const l of sure.lane) add(low, l, SHARED, 1.8 * wide, { dashed: true });
-    if (c.nearbyAccent) for (const n of c.nearby || []) if (!c.quiet?.includes(n)) add(low, n, '#17191C', 6 * wide);
+    if (c.nearbyAccent) for (const n of c.nearby || []) if (!c.quiet?.includes(n)) add(low, n, '#17191C', 7.5 * wide);
     // Szare kreski wypełniają przerwy między kolorowymi: ślad ekipy, którym biegnie potwierdzona trasa.
-    for (const l of sure.trail) add(low, l, SHARED, 3 * wide);
-    for (const n of c.nearby || []) if (c.quiet?.includes(n)) continue; else if (c.nearbyAccent) add(low, n, accent, 3 * wide, { dashed: true }); else add(low, n, '#465464', 3, { casing: 'rgba(255,255,255,.78)', dashed: true });
+    for (const l of sure.trail) add(low, l, SHARED, 4.5 * wide);
+    for (const n of c.nearby || []) if (c.quiet?.includes(n)) continue; else if (c.nearbyAccent) add(low, n, accent, 4.5 * wide, { dashed: true }); else add(low, n, '#465464', 3, { casing: 'rgba(255,255,255,.78)', dashed: true });
     for (const l of sure.own) add(low, l, APPROVED, 4 * wide, { casing: APPROVED_EDGE });
     if (c.routeApproved) add(high, c.route, APPROVED, 6 * wide, { casing: APPROVED_EDGE }); else add(high, c.route, accent, 6 * wide, { casing: '#fff' }); add(high, c.trail, '#FFD60A', 4 * wide, { casing: '#17191C' });
     for (const s of c.via || []) if (s.length > 1) add(high, s, '#1E78E6', 3 * wide);

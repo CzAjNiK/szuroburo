@@ -5,7 +5,7 @@ import { registerTiles, ask } from './tiles.js';
 import { settings, toast, distanceLabel } from './settings.js';
 import { PLACE, laneState, OPEN, BLOCKED, poiType, poiLabel, faces, tintOf } from './community.js';
 import { spotKind } from './spots.js';
-import { RouteGeometry, distanceMeters, angleDifference, clamp, handles, bend, Glides } from './geo.js';
+import { RouteGeometry, distanceMeters, angleDifference, clamp, handles, bend, Glides, split } from './geo.js';
 
 /** Android liczy przybliżenie w pikselach ekranu i kaflach 256, MapLibre w punktach i kaflach 512. */
 const Z = 2.46, TILT = 48, TILT_ZOOM = .38, MAIN_ZOOM = 9 - Z, DIRT_ZOOM = 12.5 - Z;
@@ -58,7 +58,7 @@ const emojiArt = (text, size) => drawing(`emoji:${text}:${size}`, size + 4, size
 export const placeArt = (type, size) => type.id === 'lodge' ? signArt(type.icon, size) : drawing(`place:${type.id}:${size}`, size, size, g => { disc(g, size / 2, size / 2, size / 2, '#fff'); disc(g, size / 2, size / 2, size / 2 * .89, type.color); icon(g, type.icon, size * .24, size * .24, size * .52, '#fff'); });
 const dotArt = (color, size) => drawing(`dot:${color}:${size}`, size + 2, size + 2, g => { disc(g, size / 2 + 1, size / 2 + 1, size / 2, '#fff'); disc(g, size / 2 + 1, size / 2 + 1, size / 2 - 2.5, color); });
 /** Trasa potwierdzona do nawigowania. */
-const APPROVED = '#22C55E', APPROVED_EDGE = '#E03131';
+const APPROVED = '#22C55E', APPROVED_EDGE = '#E03131', SHARED = '#B4BAC2';
 const pinArt = () => drawing('pin', 46, 46, g => { icon(g, 'pin', 0, 0, 46, '#fff'); icon(g, 'pin', 3.3, 3.3, 39.4, '#E03131'); });
 /** Osoba z ekipy: avatar albo inicjał w białej obwódce; dawno niewidziana jest wyszarzona. */
 const portraits = new Map();
@@ -160,7 +160,7 @@ class Controller {
     const m = this.map, sat = p.layer === 'SATELLITE';
     if (this.sat !== sat) { this.sat = sat; m.setLayoutProperty('osm', 'visibility', sat ? 'none' : 'visible'); m.setLayoutProperty('sat', 'visibility', sat ? 'visible' : 'none'); }
     const layers = { names: !!p.extras && sat && settings.mapNames, main: !!p.extras && sat && settings.mapRoads, dirt: !!p.extras && settings.legalRoads, guess: !!p.extras && settings.guessRoads, local: !!p.extras && settings.guessRoads }, look = JSON.stringify(layers);
-    if (this.look !== look) { this.look = look; this.layers = layers; for (const k in layers) m.setLayoutProperty(k, 'visibility', layers[k] ? 'visible' : 'none'); this.cells(); }
+    if (this.look !== look) { this.look = look; this.layers = layers; this.drawn = null; for (const k in layers) m.setLayoutProperty(k, 'visibility', layers[k] ? 'visible' : 'none'); this.cells(); }
     const key = [c.route, c.trail, c.nearby, c.via, c.lanes, c.allowed, c.bold, c.nearbyAccent, p.accent, c.pois, c.ridden, c.closed, c.approved, c.quiet, c.routeApproved];
     if (!this.drawn || key.some((v, i) => v !== this.drawn[i])) { this.drawn = key; this.lines(c, p.accent); }
     const position = c.position || c.trail?.[c.trail.length - 1] || null, approach = position && c.approach;
@@ -168,13 +168,26 @@ class Controller {
     this.position = position; this.tilted = !!(p.tilt && !p.north && p.follow && c.navigating && c.heading != null);
     this.camera(c, position); m.triggerRepaint();
   }
+  /** Potwierdzone trasy: own to nowe odcinki, trail i lane to przebieg po śladach i drogach ekipy; na zielonych drogach nie ma nic. */
+  fresh(c) {
+    if (!c.approved?.length) return { own: [], trail: [], lane: [] }; const L = this.layers || {}, near = this.near = this.map.getZoom() >= DIRT_ZOOM, key = [c.approved, c.nearby, c.quiet, c.lanes, c.ridden, this.roadsAt, near && L.dirt, near && L.guess];
+    if (this.freshKey && key.every((v, i) => v === this.freshKey[i])) return this.freshLines;
+    const green = near ? [...this.roads.values()].flatMap(r => r.lines.filter(l => l.kind === 'GUESS' ? L.guess : L.dirt && (l.kind === 'ALLOWED' || l.kind === 'OPEN')).map(l => l.points)) : [];
+    const trails = (c.nearby || []).filter(n => !c.quiet?.includes(n)), lanes = (c.lanes || []).map(l => l.points), known = [...trails, ...lanes, ...(c.ridden || []), ...green], out = { own: [], trail: [], lane: [] };
+    for (const l of c.approved) { out.own.push(...split(l, [...known, ...out.own]).own); out.trail.push(...split(l, trails).shared); out.lane.push(...split(l, lanes).shared); }
+    this.freshKey = key; return this.freshLines = out;
+  }
   lines(c, accent, approach) {
-    const low = [], high = [], wide = c.bold ? 1.5 : 1; let order = 0;
+    const low = [], high = [], wide = c.bold ? 1.5 : 1, sure = this.fresh(c); let order = 0;
     const add = (to, points, color, width, { casing, dashed = false } = {}) => { if (!points || points.length < 2) return; const g = { type: 'LineString', coordinates: points.map(lonLat) }, f = (c, w, d) => to.push({ type: 'Feature', geometry: g, properties: { c, w, d, o: order++ } }); if (casing) f(casing, width + 3, false); f(color, width, dashed); };
     for (const l of c.ridden || []) { add(low, l, '#17191C', 4.5 * wide); add(low, l, '#C6E619', 2.5 * wide); }
     for (const l of c.lanes || []) { add(low, l.points, '#17191C', 6 * wide); add(low, l.points, laneColor(l, c.allowed || new Set()), 3.5 * wide, { dashed: laneState(l) !== OPEN }); }
-    for (const n of c.nearby || []) if (c.quiet?.includes(n)) continue; else if (c.nearbyAccent) { add(low, n, '#17191C', 6 * wide); add(low, n, accent, 3 * wide, { dashed: true }); } else add(low, n, '#465464', 3, { casing: 'rgba(255,255,255,.78)', dashed: true });
-    for (const l of c.approved || []) add(low, l, APPROVED, 4 * wide, { casing: APPROVED_EDGE });
+    for (const l of sure.lane) add(low, l, SHARED, 1.8 * wide, { dashed: true });
+    if (c.nearbyAccent) for (const n of c.nearby || []) if (!c.quiet?.includes(n)) add(low, n, '#17191C', 6 * wide);
+    // Szare kreski wypełniają przerwy między kolorowymi: ślad ekipy, którym biegnie potwierdzona trasa.
+    for (const l of sure.trail) add(low, l, SHARED, 3 * wide);
+    for (const n of c.nearby || []) if (c.quiet?.includes(n)) continue; else if (c.nearbyAccent) add(low, n, accent, 3 * wide, { dashed: true }); else add(low, n, '#465464', 3, { casing: 'rgba(255,255,255,.78)', dashed: true });
+    for (const l of sure.own) add(low, l, APPROVED, 4 * wide, { casing: APPROVED_EDGE });
     if (c.routeApproved) add(high, c.route, APPROVED, 6 * wide, { casing: APPROVED_EDGE }); else add(high, c.route, accent, 6 * wide, { casing: '#fff' }); add(high, c.trail, '#FFD60A', 4 * wide, { casing: '#17191C' });
     for (const s of c.via || []) if (s.length > 1) add(high, s, '#1E78E6', 3 * wide);
     for (const s of c.closed || []) add(high, s, '#E03131', 4 * wide);
@@ -309,6 +322,7 @@ class Controller {
       return out.sort((x, y) => x.d - y.d).slice(0, limit);
     };
     const wanted = [...(L.names || L.main) && zoom >= MAIN_ZOOM ? cover(false, 6) : [], ...(L.dirt || L.guess) && zoom >= DIRT_ZOOM ? cover(true, 9) : []], id = c => `${c.dirt}:${c.row}:${c.column}`, asked = wanted.map(id).sort().join(' ');
+    if (this.near !== (zoom >= DIRT_ZOOM) && this.props.content?.approved?.length) this.redraw();
     if (asked === this.asked) return; this.asked = asked; const mine = this.job = {};
     (async () => {
       const old = [], live = () => this.job === mine && !this.dead;
@@ -320,11 +334,14 @@ class Controller {
       }
     })();
   }
+  redraw() { this.drawn = null; this.update(this.props); }
   addRoads(id, d, keep) {
+    this.roadsAt = (this.roadsAt || 0) + 1;
     this.roads.set(id, d); if (this.roads.size > 30) for (const k of [...this.roads.keys()]) if (this.roads.size > 30 && !keep.includes(k)) this.roads.delete(k);
     const all = [...this.roads.values()], rank = { CITY: 0, TOWN: 1, VILLAGE: 2, HAMLET: 3 };
     this.map.getSource('roads').setData({ type: 'FeatureCollection', features: all.flatMap(r => r.lines.map(l => ({ type: 'Feature', properties: { k: l.kind }, geometry: { type: 'LineString', coordinates: l.points.map(lonLat) } }))) });
     this.map.getSource('names').setData({ type: 'FeatureCollection', features: all.flatMap(r => r.names.map(n => ({ type: 'Feature', properties: { i: `town:${n.kind}:${n.name}`, o: rank[n.kind], z: Math.max(MAIN_ZOOM, TOWN[n.kind][1] - Z) }, geometry: { type: 'Point', coordinates: lonLat(n.pos) } }))) });
+    if (d.lines.length && this.props.content?.approved?.length) this.redraw();
   }
   townImage(id) {
     const [, kind, ...rest] = id.split(':'); if (!TOWN[kind]) return; const name = rest.join(':'), size = TOWN[kind][0], k = 2, c = document.createElement('canvas'), font = `700 ${size}px -apple-system,system-ui,sans-serif`, g = c.getContext('2d'); g.font = font;

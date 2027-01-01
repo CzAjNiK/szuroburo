@@ -534,3 +534,37 @@ export class RunTracker {
   }
 }
 function local(p, gate, bearing) { const d = distanceMeters(gate, p), angle = rad(bearingTo(gate, p) - bearing); return [d * Math.cos(angle), d * Math.sin(angle)]; }
+
+// --- potwierdzona trasa na mapie ---
+/**
+ * Części linii, które nie biegną wzdłuż żadnej z known (do near metrów i w podobnym kierunku). Końce dochodzą do tamtej linii,
+ * więc nowy odcinek wygląda jak jej odnoga. Drogi w poprzek niczego nie wycinają.
+ */
+export function branches(line, known, near = 18) {
+  return split(line, known, near).own;
+}
+/** own: nowe odcinki, shared: przebieg po liniach z known. */
+export function split(line, known, near = 18) {
+  if (line.length < 2) return { own: [], shared: [] }; const m = 111195, o = line[0], kx = Math.cos(o.lat * Math.PI / 180) * m, xy = p => [(p.lon - o.lon) * kx, (p.lat - o.lat) * m];
+  const pts = everyMeters(line, 8), at = pts.map(xy), size = 40, key = (x, y) => Math.floor(x / size) * 100003 + Math.floor(y / size), grid = new Map(), low = i => at.reduce((a, p) => Math.min(a, p[i]), Infinity) - 60, high = i => at.reduce((a, p) => Math.max(a, p[i]), -Infinity) + 60, [x0, y0, x1, y1] = [low(0), low(1), high(0), high(1)];
+  known.forEach((l, id) => { for (let i = 1; i < l.length; i++) {
+    const a = xy(l[i - 1]), b = xy(l[i]); if (Math.max(a[0], b[0]) < x0 || Math.min(a[0], b[0]) > x1 || Math.max(a[1], b[1]) < y0 || Math.min(a[1], b[1]) > y1) continue;
+    const d = Math.hypot(b[0] - a[0], b[1] - a[1]), n = Math.max(1, Math.ceil(d / size)), s = { a, b, d, id }; let last = null;
+    for (let j = 0; j <= n; j++) { const k = key(a[0] + (b[0] - a[0]) * j / n, a[1] + (b[1] - a[1]) * j / n); if (k !== last) grid.has(k) ? grid.get(k).push(s) : grid.set(k, [s]); last = k; }
+  } });
+  const hit = at.map((p, i) => {
+    const q = at[Math.max(0, i - 1)], r = at[Math.min(at.length - 1, i + 1)], vx = r[0] - q[0], vy = r[1] - q[1], v = Math.hypot(vx, vy); let best = null, far = Infinity;
+    for (let ox = -1; ox <= 1; ox++) for (let oy = -1; oy <= 1; oy++) for (const s of grid.get(key(p[0] + ox * size, p[1] + oy * size)) || []) {
+      const dx = s.b[0] - s.a[0], dy = s.b[1] - s.a[1], t = s.d ? clamp(((p[0] - s.a[0]) * dx + (p[1] - s.a[1]) * dy) / (s.d * s.d), 0, 1) : 0, x = s.a[0] + t * dx, y = s.a[1] + t * dy, d = Math.hypot(x - p[0], y - p[1]);
+      if (d < far) far = d; if (d <= near && (!best || d < best.d) && Math.abs(vx * dx + vy * dy) >= .7 * v * s.d) best = { d, x, y, id: s.id };
+    }
+    return { best, far };
+  });
+  const on = hit.map(h => !!h.best), runs = v => { const r = []; for (let i = 0, j; i < on.length; i = j) { for (j = i; j < on.length && on[j] === on[i];) j++; if (on[i] === v) r.push([i, j]); } return r; }, long = (i, j) => lineLength(pts.slice(Math.max(0, i - 1), j + 1));
+  // Drgania GPS i przerwy na skrzyżowaniach to nie nowa droga, a chwilowe zbliżenie do innej drogi to jeszcze nie jazda po niej.
+  for (const [i, j] of runs(false)) { const a = hit[i - 1]?.best, b = hit[j]?.best, l = long(i, j); if ((a || b) && (l < 25 || l < 60 && a && b && a.id === b.id && hit.slice(i, j).every(h => h.far <= 30))) on.fill(true, i, j); }
+  for (const [i, j] of runs(true)) if ((i > 0 || j < on.length) && long(i, j) < 40) on.fill(false, i, j);
+  const foot = i => hit[i]?.best && on[i] ? [pos(o.lat + hit[i].best.y / m, o.lon + hit[i].best.x / kx)] : [];
+  const steps = (i, j) => Array.from({ length: j - i }, (_, k) => foot(i + k)).flat();
+  return { own: runs(false).map(([i, j]) => [...foot(i - 1), ...pts.slice(i, j), ...foot(j)]).filter(l => l.length > 1), shared: runs(true).map(([i, j]) => steps(i, j)).filter(l => l.length > 1) };
+}
